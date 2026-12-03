@@ -93,7 +93,6 @@
     <!-- Photo editor -->
     <string name="editor_title">Изменение фото</string>
     <string name="editor_tool_perspective">Перспектива</string>
-    <string name="editor_tool_crop">Обрезка</string>
     <string name="editor_background">Фон</string>
     <string name="editor_bg_color">Цвет</string>
     <string name="editor_bg_blur">Размытие</string>
@@ -112,8 +111,7 @@
     <string name="editor_saving">Сохранение</string>
     <string name="editor_load_failed">Не удалось загрузить изображение</string>
     <string name="editor_save_failed">Не удалось сохранить фото</string>
-    <string name="editor_card_ratio">Пропорции карты</string>
-    <string name="editor_drag_hint">Перетащите углы на края карты</string>
+    <string name="editor_drag_hint">Перетащите угловые маркеры к углам карты; боковые маркеры двигают целые стороны</string>
     <string name="editor_discard">Отменить изменения</string>
     <string name="editor_discard_message">Изменения этого фото не будут сохранены.</string>
 

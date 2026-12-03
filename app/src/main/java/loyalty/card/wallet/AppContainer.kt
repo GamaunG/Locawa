@@ -2,13 +2,16 @@ package loyalty.card.wallet
 
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ShortcutInfo
-import android.content.pm.ShortcutManager
-import android.graphics.drawable.Icon
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.withContext
+import loyalty.card.wallet.imaging.AdaptiveIcon
 import java.io.File
 
 /** Pinned home-screen shortcuts that open a card directly. */
@@ -16,7 +19,6 @@ class CardShortcuts(
     context: Context,
 ) {
     private val context = context.applicationContext
-    private val manager = context.getSystemService(ShortcutManager::class.java)
 
     fun intentFor(cardId: Long): Intent =
         Intent(context, MainActivity::class.java)
@@ -25,30 +27,35 @@ class CardShortcuts(
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
 
     /**
-     * Returns false when the launcher does not support pinned shortcuts or the request was declined synchronously.
-     * [iconFile] is used as the shortcut icon; falls back to the app icon.
+     * Requests a pinned shortcut whose icon is the card's cover photo, falling
+     * back to the app icon. The photo is decoded into an adaptive bitmap and
+     * embedded in the shortcut record itself: launchers cannot read the app's
+     * private storage, so a file path would render as a placeholder. Returns
+     * false when the launcher does not support pinned shortcuts.
      */
-    fun requestPin(
+    suspend fun requestPin(
         cardId: Long,
         label: String,
-        iconFile: File? = null,
-    ): Boolean {
-        if (!manager.isRequestPinShortcutSupported) return false
-        val icon =
-            iconFile
-                ?.takeIf { it.exists() }
-                ?.let { runCatching { Icon.createWithFilePath(it.absolutePath) }.getOrNull() }
-                ?: Icon.createWithResource(context, R.mipmap.ic_launcher)
-        val info =
-            ShortcutInfo
-                .Builder(context, "card-$cardId")
-                .setShortLabel(label)
-                .setLongLabel(label)
-                .setIcon(icon)
-                .setIntent(intentFor(cardId))
-                .build()
-        return manager.requestPinShortcut(info, null)
-    }
+        coverFile: File? = null,
+    ): Boolean =
+        withContext(Dispatchers.IO) {
+            if (!ShortcutManagerCompat.isRequestPinShortcutSupported(context)) return@withContext false
+            val icon =
+                coverFile
+                    ?.takeIf { it.exists() }
+                    ?.let { AdaptiveIcon.fromPhoto(it) }
+                    ?.let { IconCompat.createWithAdaptiveBitmap(it) }
+                    ?: IconCompat.createWithResource(context, R.mipmap.ic_launcher)
+            val info =
+                ShortcutInfoCompat
+                    .Builder(context, "card-$cardId")
+                    .setShortLabel(label)
+                    .setLongLabel(label)
+                    .setIcon(icon)
+                    .setIntent(intentFor(cardId))
+                    .build()
+            ShortcutManagerCompat.requestPinShortcut(context, info, null)
+        }
 
     companion object {
         const val ACTION_OPEN_CARD = "loyalty.card.wallet.OPEN_CARD"

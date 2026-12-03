@@ -27,6 +27,25 @@ enum class BarcodeFormat(
     }
 }
 
+/**
+ * Formats offered when creating a code manually: the common symbologies loyalty
+ * cards actually use. Rare ones stay scannable and stay valid for stored codes,
+ * they are just not offered in the picker.
+ */
+val GENERATABLE_FORMATS: List<BarcodeFormat> =
+    listOf(
+        BarcodeFormat.QR_CODE,
+        BarcodeFormat.DATA_MATRIX,
+        BarcodeFormat.AZTEC,
+        BarcodeFormat.PDF_417,
+        BarcodeFormat.CODE_128,
+        BarcodeFormat.CODE_39,
+        BarcodeFormat.EAN_13,
+        BarcodeFormat.EAN_8,
+        BarcodeFormat.UPC_A,
+        BarcodeFormat.ITF,
+    )
+
 /** Reason a value cannot be encoded in the chosen format. */
 enum class CodeProblem {
     EMPTY,

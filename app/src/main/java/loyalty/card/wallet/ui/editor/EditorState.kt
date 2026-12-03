@@ -7,14 +7,18 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import loyalty.card.wallet.data.Background
-import loyalty.card.wallet.data.CARD_RATIO
 import loyalty.card.wallet.data.PhotoEdit
+import loyalty.card.wallet.imaging.Perspective
+import kotlin.math.abs
 
 /**
- * Mutable editing session: normalized perspective quad, crop rect, background and
+ * Mutable editing session: the normalized perspective quad, background and
  * JPEG quality. Geometry is kept in normalized coordinates so rotation and
- * re-opening with a differently sized source are lossless.
+ * re-opening with a differently sized source are lossless. The quad is the
+ * only frame the editor manipulates; recorded crop rectangles are folded
+ * into it on load (see [foldCropIntoQuad]).
  */
 class EditorState(
     initial: PhotoEdit,
@@ -23,29 +27,16 @@ class EditorState(
     var quad by mutableStateOf(initial.quad.takeIf { it.size == 8 }?.toFloatArray() ?: defaultQuad())
         private set
 
-    /** left, top, right, bottom normalized to the perspective-corrected image. */
-    var crop by mutableStateOf(initial.crop.takeIf { it.size == 4 }?.toFloatArray() ?: FloatArray(0))
-        private set
-
     var background by mutableStateOf(initial.background)
     var quality by mutableIntStateOf(DEFAULT_QUALITY)
-    var cropSnapped by mutableStateOf(false)
-        private set
 
-    fun edit(): PhotoEdit =
-        PhotoEdit(
-            quad = quad.toList(),
-            crop = crop.toList(),
-            background = background,
-        )
+    fun edit(): PhotoEdit = PhotoEdit(quad = quad.toList(), background = background)
 
-    fun isDefault(): Boolean = quad.contentEquals(defaultQuad()) && crop.isEmpty() && background == Background()
+    fun isDefault(): Boolean = quad.contentEquals(defaultQuad()) && background == Background()
 
     fun reset() {
         quad = defaultQuad()
-        crop = FloatArray(0)
         background = Background()
-        cropSnapped = false
     }
 
     /** Moves a perspective corner; snaps to the image corners when close. */
@@ -60,9 +51,9 @@ class EditorState(
         val cornersX = floatArrayOf(0f, 1f, 1f, 0f)
         val cornersY = floatArrayOf(0f, 0f, 1f, 1f)
         val sx =
-            if (kotlin.math.abs(nx - cornersX[index]) < snapDistance) cornersX[index] else nx
+            if (abs(nx - cornersX[index]) < snapDistance) cornersX[index] else nx
         val sy =
-            if (kotlin.math.abs(ny - cornersY[index]) < snapDistance) cornersY[index] else ny
+            if (abs(ny - cornersY[index]) < snapDistance) cornersY[index] else ny
         quad =
             quad.copyOf().also {
                 it[index * 2] = sx
@@ -70,62 +61,47 @@ class EditorState(
             }
     }
 
-    /** Moves a crop corner with a soft snap to the card aspect ratio. */
-    fun moveCropCorner(
+    /**
+     * Moves edge [index] (0 top, 1 right, 2 bottom, 3 left) so that its midpoint
+     * follows the finger. Both of its corners translate by the same amount and
+     * the whole edge stays clamped inside the image, like a rigid side.
+     */
+    fun moveEdge(
         index: Int,
         x: Float,
         y: Float,
     ) {
-        val c = if (crop.isEmpty()) fullCrop() else crop
-        val l = c[0]
-        val t = c[1]
-        val r = c[2]
-        val b = c[3]
-        val nx = x.coerceIn(0.02f, 0.98f)
-        val ny = y.coerceIn(0.02f, 0.98f)
-        var left = l
-        var top = t
-        var right = r
-        var bottom = b
-        when (index) {
-            0 -> {
-                left = nx.coerceAtMost(right - 0.05f)
-                top = ny.coerceAtMost(bottom - 0.05f)
+        val i0 = index
+        val i1 = (index + 1) % 4
+        val midX = (quad[i0 * 2] + quad[i1 * 2]) / 2f
+        val midY = (quad[i0 * 2 + 1] + quad[i1 * 2 + 1]) / 2f
+        val minX = quad[i0 * 2].coerceAtMost(quad[i1 * 2])
+        val maxX = quad[i0 * 2].coerceAtLeast(quad[i1 * 2])
+        val minY = quad[i0 * 2 + 1].coerceAtMost(quad[i1 * 2 + 1])
+        val maxY = quad[i0 * 2 + 1].coerceAtLeast(quad[i1 * 2 + 1])
+        val dx = (x - midX).coerceIn(-minX, 1f - maxX)
+        val dy = (y - midY).coerceIn(-minY, 1f - maxY)
+        quad =
+            quad.copyOf().also {
+                it[i0 * 2] += dx
+                it[i0 * 2 + 1] += dy
+                it[i1 * 2] += dx
+                it[i1 * 2 + 1] += dy
             }
-            1 -> {
-                right = nx.coerceAtLeast(left + 0.05f)
-                top = ny.coerceAtMost(bottom - 0.05f)
-            }
-            2 -> {
-                right = nx.coerceAtLeast(left + 0.05f)
-                bottom = ny.coerceAtLeast(top + 0.05f)
-            }
-            else -> {
-                left = nx.coerceAtMost(right - 0.05f)
-                bottom = ny.coerceAtLeast(top + 0.05f)
-            }
-        }
-        val w = right - left
-        val h = bottom - top
-        val ratio = w / h
-        val within = kotlin.math.abs(ratio - CARD_RATIO) / CARD_RATIO < CROP_SNAP_BAND
-        cropSnapped = within
-        if (within) {
-            val targetH = w / CARD_RATIO
-            val targetW = h * CARD_RATIO
-            // Keep the dragged corner fixed and adjust the opposite edge along the smaller change.
-            val useHeight = kotlin.math.abs(targetH - h) <= kotlin.math.abs(targetW - w)
-            if (useHeight) {
-                if (index == 0 || index == 1) top = bottom - targetH else bottom = top + targetH
-            } else {
-                if (index == 0 || index == 3) left = right - targetW else right = left + targetW
-            }
-        }
-        crop = floatArrayOf(left.coerceIn(0f, 1f), top.coerceIn(0f, 1f), right.coerceIn(0f, 1f), bottom.coerceIn(0f, 1f))
     }
 
-    /** Rotates the geometry together with a 90 degree clockwise rotation of the source. */
-    fun rotatedGeometry(): Pair<FloatArray, FloatArray> {
+    /** Corner [index] (0..3) or the midpoint of edge [index] - 4 (4..7), normalized. */
+    fun guidePoint(index: Int): Offset =
+        if (index < 4) {
+            Offset(quad[index * 2], quad[index * 2 + 1])
+        } else {
+            val e = index - 4
+            val i1 = (e + 1) % 4
+            Offset((quad[e * 2] + quad[i1 * 2]) / 2f, (quad[e * 2 + 1] + quad[i1 * 2 + 1]) / 2f)
+        }
+
+    /** Rotates the quad together with a 90 degree clockwise rotation of the source. */
+    fun rotatedGeometry(): FloatArray {
         // Clockwise rotation: old TL becomes TR, and so on.
         val newQuad = FloatArray(8)
         for (i in 0 until 4) {
@@ -133,31 +109,17 @@ class EditorState(
             newQuad[i * 2] = 1f - quad[j * 2 + 1]
             newQuad[i * 2 + 1] = quad[j * 2]
         }
-        val newCrop =
-            if (crop.isEmpty()) {
-                FloatArray(0)
-            } else {
-                floatArrayOf(1f - crop[3], crop[0], 1f - crop[1], crop[2])
-            }
-        return newQuad to newCrop
+        return newQuad
     }
 
-    fun applyRotated(
-        newQuad: FloatArray,
-        newCrop: FloatArray,
-    ) {
+    fun applyRotated(newQuad: FloatArray) {
         quad = newQuad
-        crop = newCrop
     }
 
     companion object {
         const val DEFAULT_QUALITY = 85
-        const val CROP_SNAP_BAND = 0.06f
 
         fun defaultQuad(): FloatArray = floatArrayOf(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f)
-
-        /** Full crop rect used while the crop tool is active but no crop has been set. */
-        fun fullCrop(): FloatArray = floatArrayOf(0f, 0f, 1f, 1f)
     }
 }
 
@@ -165,4 +127,38 @@ class EditorState(
 fun rotate90(src: Bitmap): Bitmap {
     val m = Matrix().apply { postRotate(90f) }
     return Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
+}
+
+/**
+ * Folds a legacy crop rect — recorded against the perspective-corrected image —
+ * back into the quad, so the single quad the editor manipulates reproduces the
+ * exact stored look and the two never disagree again.
+ */
+fun foldCropIntoQuad(
+    edit: PhotoEdit,
+    width: Int,
+    height: Int,
+): PhotoEdit {
+    if (edit.crop.size != 4) return edit.copy(crop = emptyList())
+    val q: List<Float> = edit.quad.takeIf { it.size == 8 } ?: EditorState.defaultQuad().toList()
+    val qPx = FloatArray(8) { i -> if (i % 2 == 0) q[i] * width else q[i] * height }
+    val h = Perspective.homography(qPx) ?: return edit.copy(crop = emptyList())
+
+    fun point(u: Float, v: Float): Pair<Float, Float> {
+        val w = h[6] * u + h[7] * v + h[8]
+        return (((h[0] * u + h[1] * v + h[2]) / w / width).coerceIn(0.0, 1.0).toFloat()) to
+            (((h[3] * u + h[4] * v + h[5]) / w / height).coerceIn(0.0, 1.0).toFloat())
+    }
+    val l = edit.crop[0]
+    val t = edit.crop[1]
+    val r = edit.crop[2]
+    val b = edit.crop[3]
+    val tl = point(l, t)
+    val tr = point(r, t)
+    val br = point(r, b)
+    val bl = point(l, b)
+    return edit.copy(
+        quad = listOf(tl.first, tl.second, tr.first, tr.second, br.first, br.second, bl.first, bl.second),
+        crop = emptyList(),
+    )
 }

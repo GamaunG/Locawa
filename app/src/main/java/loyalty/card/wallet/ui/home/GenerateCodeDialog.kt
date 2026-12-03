@@ -30,6 +30,7 @@ import loyalty.card.wallet.barcode.BarcodeFormat
 import loyalty.card.wallet.barcode.BarcodeGenerator
 import loyalty.card.wallet.barcode.CodeProblem
 import loyalty.card.wallet.barcode.CodeValidator
+import loyalty.card.wallet.barcode.GENERATABLE_FORMATS
 import loyalty.card.wallet.ui.components.AppDialog
 import loyalty.card.wallet.ui.components.AppSelectField
 import loyalty.card.wallet.ui.components.AppTextField
@@ -123,7 +124,14 @@ fun GenerateCodeDialog(
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            val formats = BarcodeFormat.entries
+            // The stored format stays selectable so editing an exotic stored
+            // code does not silently switch it to another symbology.
+            val formats =
+                if (initialFormat in GENERATABLE_FORMATS) {
+                    GENERATABLE_FORMATS
+                } else {
+                    listOf(initialFormat) + GENERATABLE_FORMATS
+                }
             AppSelectField(
                 value = stringResource(barcodeFormatName(format)),
                 options = formats.map { stringResource(barcodeFormatName(it)) },

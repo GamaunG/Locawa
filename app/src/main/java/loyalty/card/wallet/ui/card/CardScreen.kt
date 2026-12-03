@@ -150,13 +150,23 @@ fun CardScreen(
     fun hapticTick() = haptics.performHapticFeedback(HapticFeedbackType.LongPress)
 
     fun handleCodeDrop(result: DragResult<Long>) {
-        val order = reorder(codes, result.draggedId, result.targetId) { it.id }.map { it.id }
-        if (order != codes.map { it.id }) scope.launch { container.wallet.reorderCodes(cardId, order) }
+        // Drops apply to the live persisted order; a list captured by an earlier
+        // recomposition can lag behind and swallow the change.
+        val current =
+            container.wallet.state.value
+                ?.codesOf(cardId)
+                .orEmpty()
+        val order = reorder(current, result.draggedId, result.targetId) { it.id }.map { it.id }
+        if (order != current.map { it.id }) scope.launch { container.wallet.reorderCodes(cardId, order) }
     }
 
     fun handlePhotoDrop(result: DragResult<Long>) {
-        val order = reorder(photos, result.draggedId, result.targetId) { it.id }.map { it.id }
-        if (order != photos.map { it.id }) scope.launch { container.wallet.reorderPhotos(cardId, order) }
+        val current =
+            container.wallet.state.value
+                ?.photosOf(cardId)
+                .orEmpty()
+        val order = reorder(current, result.draggedId, result.targetId) { it.id }.map { it.id }
+        if (order != current.map { it.id }) scope.launch { container.wallet.reorderPhotos(cardId, order) }
     }
 
     fun handleAdd(action: loyalty.card.wallet.ui.home.AddAction) {
@@ -209,14 +219,10 @@ fun CardScreen(
                             leadingIcon = loyalty.card.wallet.ui.icons.add_to_home_screen,
                             onClick = {
                                 menuOpen = false
-                                val coverIcon = photos.firstOrNull()?.let { container.wallet.photos.file(it.file) }
-                                val ok =
-                                    container.shortcuts.requestPin(
-                                        cardId,
-                                        card?.name?.takeIf { it.isNotBlank() } ?: context.getString(R.string.card_title),
-                                        coverIcon,
-                                    )
+                                val coverFile = photos.firstOrNull()?.let { container.wallet.photos.file(it.file) }
+                                val label = card?.name?.takeIf { it.isNotBlank() } ?: context.getString(R.string.card_title)
                                 scope.launch {
+                                    val ok = container.shortcuts.requestPin(cardId, label, coverFile)
                                     snackbar.showSnackbar(
                                         context.getString(if (ok) R.string.shortcut_created else R.string.shortcut_failed),
                                     )
@@ -640,7 +646,7 @@ private fun HorizontalAutoScroll(
     state: LazyListState,
     density: androidx.compose.ui.unit.Density,
 ) {
-    LaunchedEffect(dd.draggingId) {
+    LaunchedEffect(dd.draggingId, bounds) {
         val threshold = with(density) { 48.dp.toPx() }
         val step = with(density) { 12.dp.toPx() }
         while (dd.isActive) {

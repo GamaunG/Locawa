@@ -72,9 +72,11 @@ fun CardTile(
             when {
                 card.isFolder -> FolderCollage(folderCovers, photoFiles, card.color)
                 cover != null -> CoverImage(cover, photoFiles)
-                else -> GeneratedPreview(card.name, card.color, showName = showName)
+                // Photo-less cards always carry the name: it is the only identity
+                // of the generated background, so the names toggle does not apply to them.
+                else -> GeneratedPreview(card.name, card.color)
             }
-            if (showName) {
+            if (showName && (card.isFolder || cover != null)) {
                 Box(
                     modifier =
                         Modifier
@@ -174,7 +176,6 @@ fun GeneratedPreview(
     name: String,
     color: Long,
     modifier: Modifier = Modifier,
-    showName: Boolean = true,
 ) {
     Box(modifier = modifier.fillMaxSize().background(Color(color))) {
         Box(
@@ -188,7 +189,7 @@ fun GeneratedPreview(
                         ),
                     ),
         )
-        if (showName) {
+        if (name.isNotEmpty()) {
             Text(
                 text = name,
                 style = MaterialTheme.typography.titleLarge,

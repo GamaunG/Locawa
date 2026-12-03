@@ -94,8 +94,8 @@ private const val PREVIEW_W = 480
 private val PREVIEW_H = (PREVIEW_W / loyalty.card.wallet.data.CARD_RATIO).toInt()
 
 /**
- * Photo editor opened for every new or existing photo: perspective and crop
- * tools, background, quality, and the checklist of codes scanned from the photo.
+ * Photo editor opened for every new or existing photo: the perspective frame,
+ * background, quality, and the checklist of codes scanned from the photo.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -119,7 +119,6 @@ fun PhotoEditorScreen(
     var loadFailed by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
-    var tool by remember { mutableStateOf(EditorTool.PERSPECTIVE) }
     var cornerDrag by remember { mutableStateOf<CornerDrag?>(null) }
     var rootPosition by remember { mutableStateOf(Offset.Zero) }
     var canvasInfo by remember { mutableStateOf(Triple(Offset.Zero, 0f, 0f)) }
@@ -161,8 +160,11 @@ fun PhotoEditorScreen(
             loadFailed = true
         } else {
             source = loaded.first
-            initialEdit = loaded.second
-            state = EditorState(loaded.second)
+            // A stored crop was recorded against the corrected image; fold it
+            // into the quad so one frame reproduces the stored look.
+            val folded = foldCropIntoQuad(loaded.second, loaded.first.width, loaded.first.height)
+            initialEdit = folded
+            state = EditorState(folded)
         }
     }
 
@@ -292,11 +294,11 @@ fun PhotoEditorScreen(
                         onClick = {
                             val s = source ?: return@TooltipIconButton
                             val cur = state ?: return@TooltipIconButton
-                            val (q, c) = cur.rotatedGeometry()
+                            val q = cur.rotatedGeometry()
                             val rotated = rotate90(s)
                             if (rotated !== s) retired.add(s)
                             source = rotated
-                            cur.applyRotated(q, c)
+                            cur.applyRotated(q)
                         },
                         tooltip = stringResource(R.string.tooltip_rotate),
                         enabled = src != null,
@@ -350,7 +352,7 @@ fun PhotoEditorScreen(
                     }
                 }
 
-                // Tool toggle
+                // Tool header
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Icon(
                         transform,
@@ -358,11 +360,10 @@ fun PhotoEditorScreen(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp),
                     )
-                    AppButtonGroup(
-                        options = listOf(stringResource(R.string.editor_tool_perspective), stringResource(R.string.editor_tool_crop)),
-                        selected = if (tool == EditorTool.PERSPECTIVE) 0 else 1,
-                        onSelect = { tool = if (it == 0) EditorTool.PERSPECTIVE else EditorTool.CROP },
-                        modifier = Modifier.weight(1f),
+                    Text(
+                        text = stringResource(R.string.editor_tool_perspective),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
                 Text(
@@ -373,7 +374,6 @@ fun PhotoEditorScreen(
                 EditorCanvas(
                     image = imageBitmap,
                     state = st,
-                    tool = tool,
                     modifier =
                         Modifier
                             .fillMaxWidth()
@@ -505,12 +505,12 @@ fun PhotoEditorScreen(
                 Spacer(Modifier.height(88.dp))
             }
 
-            // Magnifier above everything while a corner is dragged.
+            // Magnifier above everything while a handle is dragged.
             cornerDrag?.let { drag ->
                 val (canvasOrigin, drawW, drawH) = canvasInfo
                 Magnifier(
                     image = imageBitmap,
-                    corner = st.cornerNormalized(drag.index, tool),
+                    point = st.guidePoint(drag.index),
                     fingerLocal = drag.fingerInWindow - rootPosition,
                     canvasDrawWidthPx = drawW,
                     canvasDrawHeightPx = drawH,

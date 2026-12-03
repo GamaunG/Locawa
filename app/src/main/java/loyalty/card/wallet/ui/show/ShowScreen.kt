@@ -78,7 +78,12 @@ fun ShowScreen(
     val view = LocalView.current
     DisposableEffect(settings.brightnessEnabled, settings.brightnessLevel, context) {
         val window = (context as? Activity)?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
         val original = window?.attributes?.screenBrightness
+        // The theme sets the appearance per dark/light; capture it so leaving the
+        // screen restores it instead of leaving dark icons over a dark app.
+        val wasLightStatus = controller?.isAppearanceLightStatusBars ?: true
+        val wasLightNavigation = controller?.isAppearanceLightNavigationBars ?: true
         if (window != null) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             if (settings.brightnessEnabled) {
@@ -86,10 +91,10 @@ fun ShowScreen(
                     window.attributes.apply { screenBrightness = settings.brightnessLevel / 100f }
             }
         }
-        if (window != null) {
+        if (controller != null) {
             // Dark icons on the white presentation background regardless of the theme.
-            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = true
-            WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = true
+            controller.isAppearanceLightStatusBars = true
+            controller.isAppearanceLightNavigationBars = true
         }
         onDispose {
             if (window != null) {
@@ -98,6 +103,10 @@ fun ShowScreen(
                         screenBrightness = original ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
                     }
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+            if (controller != null) {
+                controller.isAppearanceLightStatusBars = wasLightStatus
+                controller.isAppearanceLightNavigationBars = wasLightNavigation
             }
         }
     }

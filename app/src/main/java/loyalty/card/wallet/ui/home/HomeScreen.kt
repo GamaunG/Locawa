@@ -178,20 +178,23 @@ fun HomeScreen(
     }
 
     fun handleDrop(result: DragResult<Long>) {
-        val w = wallet ?: return
-        val d = w.card(result.draggedId) ?: return
+        // Drops apply to the live persisted order; a list captured by an earlier
+        // recomposition can lag behind and swallow the change.
+        val data = container.wallet.state.value ?: return
+        val d = data.card(result.draggedId) ?: return
         if (folderId != null && result.overAppBar) {
             scope.launch { container.wallet.moveCard(result.draggedId, null, Int.MAX_VALUE) }
             onBack?.invoke()
             return
         }
-        val t = result.targetId?.let { w.card(it) }
+        val t = result.targetId?.let { data.card(it) }
         if (t != null && !d.isFolder && t.isFolder && t.folderId == d.folderId) {
             scope.launch { container.wallet.moveCard(result.draggedId, t.id, Int.MAX_VALUE) }
             return
         }
-        val order = displayOrder(items, result.draggedId, result.targetId).map { it.id }
-        if (order != items.map { it.id }) scope.launch { container.wallet.reorder(folderId, order) }
+        val current = data.itemsIn(folderId)
+        val order = displayOrder(current, result.draggedId, result.targetId).map { it.id }
+        if (order != current.map { it.id }) scope.launch { container.wallet.reorder(folderId, order) }
     }
 
     fun handleAdd(action: AddAction) {

@@ -89,7 +89,6 @@
     <!-- Photo editor -->
     <string name="editor_title">Edit photo</string>
     <string name="editor_tool_perspective">Perspective</string>
-    <string name="editor_tool_crop">Crop</string>
     <string name="editor_background">Background</string>
     <string name="editor_bg_color">Color</string>
     <string name="editor_bg_blur">Blur</string>
@@ -108,8 +107,7 @@
     <string name="editor_saving">Saving</string>
     <string name="editor_load_failed">Could not load the image</string>
     <string name="editor_save_failed">Could not save the photo</string>
-    <string name="editor_card_ratio">Card ratio</string>
-    <string name="editor_drag_hint">Drag the corners to the edges of the card</string>
+    <string name="editor_drag_hint">Drag the corner handles onto the card corners; the small side handles move whole edges</string>
     <string name="editor_discard">Discard changes</string>
     <string name="editor_discard_message">Your changes to this photo will be lost.</string>
 
