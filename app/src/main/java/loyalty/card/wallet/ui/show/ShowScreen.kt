@@ -1,0 +1,188 @@
+package loyalty.card.wallet.ui.show
+
+import android.app.Activity
+import android.view.WindowManager
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import loyalty.card.wallet.AppContainer
+import loyalty.card.wallet.R
+import loyalty.card.wallet.barcode.BarcodeFormat
+import loyalty.card.wallet.barcode.BarcodeGenerator
+import loyalty.card.wallet.ui.icons.arrow_back
+
+/**
+ * Full-screen code presentation on a white background. Optionally raises the
+ * window brightness and keeps the screen on while visible.
+ */
+@Composable
+fun ShowScreen(
+    container: AppContainer,
+    cardId: Long,
+    initialIndex: Int,
+    onBack: () -> Unit,
+) {
+    val wallet by container.wallet.state.collectAsStateWithLifecycle()
+    val settings by container.settings.flow.collectAsStateWithLifecycle(
+        initialValue =
+            loyalty.card.wallet.data
+                .AppSettings(),
+    )
+    val context = LocalContext.current
+    val card = wallet?.card(cardId)
+    val codes = wallet?.codesOf(cardId).orEmpty()
+    val pagerState = rememberPagerState(initialPage = initialIndex.coerceIn(0, (codes.size - 1).coerceAtLeast(0))) { codes.size }
+
+    BackHandler { onBack() }
+
+    LaunchedEffect(wallet) {
+        val w = wallet ?: return@LaunchedEffect
+        if (w.card(cardId) == null) {
+            Toast.makeText(context, R.string.card_not_found, Toast.LENGTH_SHORT).show()
+            onBack()
+        }
+    }
+
+    val view = LocalView.current
+    DisposableEffect(settings.brightnessEnabled, settings.brightnessLevel, context) {
+        val window = (context as? Activity)?.window
+        val original = window?.attributes?.screenBrightness
+        if (window != null) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (settings.brightnessEnabled) {
+                window.attributes =
+                    window.attributes.apply { screenBrightness = settings.brightnessLevel / 100f }
+            }
+        }
+        if (window != null) {
+            // Dark icons on the white presentation background regardless of the theme.
+            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = true
+            WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = true
+        }
+        onDispose {
+            if (window != null) {
+                window.attributes =
+                    window.attributes.apply {
+                        screenBrightness = original ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                    }
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(Color.White)) {
+        HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
+            codes.getOrNull(page)?.let { code -> CodePage(code.content, BarcodeFormat.fromName(code.format) ?: BarcodeFormat.QR_CODE) }
+        }
+        Text(
+            text = card?.name.orEmpty(),
+            color = Color.Black,
+            style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp, start = 56.dp, end = 56.dp),
+        )
+        Surface(
+            shape = CircleShape,
+            color = Color.Black.copy(alpha = 0.06f),
+            onClick = onBack,
+            modifier =
+                Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(start = 8.dp, top = 8.dp)
+                    .size(40.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(arrow_back, contentDescription = stringResource(R.string.back), tint = Color.Black)
+            }
+        }
+        if (codes.size > 1) {
+            Column(
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = "${pagerState.currentPage + 1} / ${codes.size}",
+                    color = Color.Black.copy(alpha = 0.5f),
+                    style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CodePage(
+    content: String,
+    format: BarcodeFormat,
+) {
+    val sizePx = rememberSizePx()
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, content, format, sizePx) {
+        value = runCatching { BarcodeGenerator.renderAsync(content, format, sizePx) }.getOrNull()
+    }
+    Column(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            bitmap?.let {
+                Image(bitmap = it, contentDescription = content, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text(
+            text = content,
+            color = Color.Black,
+            style = androidx.compose.material3.MaterialTheme.typography.bodyLarge,
+            textAlign = TextAlign.Center,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(32.dp))
+    }
+}
+
+@Composable
+private fun rememberSizePx(): Int {
+    val metrics = androidx.compose.ui.platform.LocalConfiguration.current
+    return (metrics.screenWidthDp * androidx.compose.ui.platform.LocalDensity.current.density).toInt().coerceIn(600, 1600)
+}

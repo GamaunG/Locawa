@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- General -->
+    <string name="back">Back</string>
+    <string name="cancel">Cancel</string>
+    <string name="ok">OK</string>
+    <string name="save">Save</string>
+    <string name="delete">Delete</string>
+    <string name="edit">Edit</string>
+    <string name="done">Done</string>
+    <string name="rename">Rename</string>
+    <string name="add">Add</string>
+    <string name="close">Close</string>
+    <string name="retry">Retry</string>
+    <string name="unnamed">Unnamed</string>
+
+    <!-- Tooltips -->
+    <string name="tooltip_back">Back</string>
+    <string name="tooltip_settings">Settings</string>
+    <string name="tooltip_add_card">Add card</string>
+    <string name="tooltip_more">More options</string>
+    <string name="tooltip_view_mode">View mode</string>
+    <string name="tooltip_reset">Reset</string>
+    <string name="tooltip_rotate">Rotate</string>
+    <string name="tooltip_close">Close</string>
+    <string name="tooltip_open_folder">Open folder</string>
+
+    <!-- Home -->
+    <string name="view_mode_list">List</string>
+    <string name="view_mode_grid">Grid</string>
+    <string name="view_mode_stack">Stack</string>
+    <string name="empty_title">No cards yet</string>
+    <string name="empty_message">Add a loyalty card from a photo or a code</string>
+    <string name="add_take_photo">Take photo</string>
+    <string name="add_pick_file">Choose file</string>
+    <string name="add_generate">Generate code</string>
+    <string name="folder_default_name">Folder</string>
+    <string name="folder_title">Folder</string>
+    <string name="remove_from_folder">Move out of folder</string>
+    <string name="folder_created">Folder created</string>
+    <string name="card_not_found">Card not found</string>
+    <string name="card_deleted">Card deleted</string>
+    <plurals name="card_count">
+        <item quantity="one">%d card</item>
+        <item quantity="other">%d cards</item>
+    </plurals>
+    <plurals name="card_imported_count">
+        <item quantity="one">%d card imported</item>
+        <item quantity="other">%d cards imported</item>
+    </plurals>
+
+    <!-- Generate code -->
+    <string name="generate_title">Generate code</string>
+    <string name="generate_name_label">Card name</string>
+    <string name="generate_name_hint">Optional</string>
+    <string name="generate_code_label">Code text</string>
+    <string name="generate_format_label">Format</string>
+    <string name="generate_color_label">Color</string>
+    <string name="code_problem_empty">Enter the code text</string>
+    <string name="code_problem_digits">Only digits are allowed</string>
+    <string name="code_problem_length">Invalid length for this format</string>
+    <string name="code_problem_even">An even number of digits is required</string>
+    <string name="code_problem_charset">Unsupported characters for this format</string>
+
+    <!-- Card screen -->
+    <string name="card_title">Card</string>
+    <string name="card_name_hint">Card name</string>
+    <string name="card_no_codes">No codes</string>
+    <string name="card_no_codes_hint">Add a code with the button below</string>
+    <string name="card_delete">Delete card</string>
+    <string name="card_delete_message">The card with all its codes and photos will be deleted.</string>
+    <string name="card_add_shortcut">Add to home screen</string>
+    <string name="shortcut_created">Shortcut added</string>
+    <string name="shortcut_failed">Could not add a shortcut</string>
+    <string name="card_photos">Photos</string>
+    <string name="photo_delete">Delete photo</string>
+    <string name="photo_delete_message">The photo and the codes scanned from it will be deleted.</string>
+    <string name="photo_make_cover">Set as cover</string>
+    <string name="photo_edit">Edit photo</string>
+    <string name="code_edit">Edit code</string>
+    <string name="code_delete">Delete code</string>
+    <string name="code_delete_message">Delete this code?</string>
+    <string name="code_text_label">Code text</string>
+    <string name="code_format_label">Format</string>
+
+    <!-- Photo editor -->
+    <string name="editor_title">Edit photo</string>
+    <string name="editor_tool_perspective">Perspective</string>
+    <string name="editor_tool_crop">Crop</string>
+    <string name="editor_background">Background</string>
+    <string name="editor_bg_color">Color</string>
+    <string name="editor_bg_blur">Blur</string>
+    <string name="editor_blur_method">Blur style</string>
+    <string name="editor_blur_scaled">Soft</string>
+    <string name="editor_blur_edges">Edge stretch</string>
+    <string name="editor_blur_strength">Blur strength</string>
+    <string name="editor_quality">Image quality</string>
+    <string name="editor_estimated_size">Estimated size %s</string>
+    <string name="editor_reset">Reset</string>
+    <string name="editor_rotate">Rotate</string>
+    <string name="editor_codes_found">Codes found on the photo</string>
+    <string name="editor_no_codes">No codes found on the photo</string>
+    <string name="editor_scanning">Scanning…</string>
+    <string name="editor_save">Save</string>
+    <string name="editor_saving">Saving</string>
+    <string name="editor_load_failed">Could not load the image</string>
+    <string name="editor_save_failed">Could not save the photo</string>
+    <string name="editor_card_ratio">Card ratio</string>
+    <string name="editor_drag_hint">Drag the corners to the edges of the card</string>
+    <string name="editor_discard">Discard changes</string>
+    <string name="editor_discard_message">Your changes to this photo will be lost.</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_appearance">Appearance</string>
+    <string name="settings_theme">Theme</string>
+    <string name="theme_auto">Auto</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="theme_oled">Black</string>
+    <string name="settings_system_colors">System colors</string>
+    <string name="settings_system_colors_desc">Use the colors of the device wallpaper</string>
+    <string name="settings_seed_color">Color</string>
+    <string name="settings_palette_style">Palette style</string>
+    <string name="settings_spec_version">Color specification</string>
+    <string name="settings_display">Display</string>
+    <string name="settings_grid_columns">Columns in grid view</string>
+    <string name="settings_presentation">Code presentation</string>
+    <string name="settings_brightness">Increase screen brightness</string>
+    <string name="settings_brightness_desc">While a code is shown full screen</string>
+    <string name="settings_brightness_level">Brightness</string>
+    <string name="settings_shortcut_target">Open from a home screen shortcut</string>
+    <string name="shortcut_target_show">Code</string>
+    <string name="shortcut_target_details">Card</string>
+    <string name="settings_data">Data</string>
+    <string name="settings_export">Export</string>
+    <string name="settings_export_desc">Save settings and cards to a zip archive</string>
+    <string name="settings_import">Import</string>
+    <string name="settings_import_desc">Restore from a zip archive</string>
+    <string name="settings_about">About</string>
+    <string name="backup_export_title">Export</string>
+    <string name="backup_import_title">Import</string>
+    <string name="backup_section_settings">Settings</string>
+    <string name="backup_section_cards">Cards</string>
+    <string name="backup_select_all">Select all</string>
+    <string name="backup_deselect_all">Deselect all</string>
+    <string name="backup_export_button">Export</string>
+    <string name="backup_import_button">Import</string>
+    <string name="backup_exported">Archive exported</string>
+    <string name="backup_import_done">Import completed</string>
+    <string name="backup_failed">Operation failed</string>
+    <string name="backup_invalid">This archive is not supported</string>
+    <string name="backup_newer_schema">The archive was created by a newer version of the application</string>
+    <string name="backup_missing_photos">Some photo files are missing in the archive</string>
+
+    <!-- About -->
+    <string name="about_title">About</string>
+    <string name="about_version">Version %1$s (%2$d)</string>
+    <string name="about_commit">Commit %s</string>
+    <string name="about_description">Loyalty cards stored on your device only.</string>
+    <string name="about_source">Source code</string>
+    <string name="about_licenses">Open-source licenses</string>
+</resources>

@@ -1,0 +1,167 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- General -->
+    <string name="back">Назад</string>
+    <string name="cancel">Отмена</string>
+    <string name="ok">ОК</string>
+    <string name="save">Сохранить</string>
+    <string name="delete">Удалить</string>
+    <string name="edit">Изменить</string>
+    <string name="done">Готово</string>
+    <string name="rename">Переименовать</string>
+    <string name="add">Добавить</string>
+    <string name="close">Закрыть</string>
+    <string name="retry">Повторить</string>
+    <string name="unnamed">Без имени</string>
+
+    <!-- Tooltips -->
+    <string name="tooltip_back">Назад</string>
+    <string name="tooltip_settings">Настройки</string>
+    <string name="tooltip_add_card">Добавить карту</string>
+    <string name="tooltip_more">Ещё</string>
+    <string name="tooltip_view_mode">Режим отображения</string>
+    <string name="tooltip_reset">Сбросить</string>
+    <string name="tooltip_rotate">Повернуть</string>
+    <string name="tooltip_close">Закрыть</string>
+    <string name="tooltip_open_folder">Открыть папку</string>
+
+    <!-- Home -->
+    <string name="view_mode_list">Список</string>
+    <string name="view_mode_grid">Сетка</string>
+    <string name="view_mode_stack">Стопка</string>
+    <string name="empty_title">Карт пока нет</string>
+    <string name="empty_message">Добавьте карту лояльности по фото или коду</string>
+    <string name="add_take_photo">Сделать фото</string>
+    <string name="add_pick_file">Выбрать файл</string>
+    <string name="add_generate">Сгенерировать</string>
+    <string name="folder_default_name">Папка</string>
+    <string name="folder_title">Папка</string>
+    <string name="remove_from_folder">Вынести из папки</string>
+    <string name="folder_created">Папка создана</string>
+    <string name="card_not_found">Карта не найдена</string>
+    <string name="card_deleted">Карта удалена</string>
+    <plurals name="card_count">
+        <item quantity="one">%d карта</item>
+        <item quantity="few">%d карты</item>
+        <item quantity="many">%d карт</item>
+        <item quantity="other">%d карты</item>
+    </plurals>
+    <plurals name="card_imported_count">
+        <item quantity="one">Импортирована %d карта</item>
+        <item quantity="few">Импортировано %d карты</item>
+        <item quantity="many">Импортировано %d карт</item>
+        <item quantity="other">Импортировано %d карты</item>
+    </plurals>
+
+    <!-- Generate code -->
+    <string name="generate_title">Сгенерировать код</string>
+    <string name="generate_name_label">Название карты</string>
+    <string name="generate_name_hint">Необязательно</string>
+    <string name="generate_code_label">Текст кода</string>
+    <string name="generate_format_label">Формат</string>
+    <string name="generate_color_label">Цвет</string>
+    <string name="code_problem_empty">Введите текст кода</string>
+    <string name="code_problem_digits">Допустимы только цифры</string>
+    <string name="code_problem_length">Недопустимая длина для этого формата</string>
+    <string name="code_problem_even">Требуется чётное количество цифр</string>
+    <string name="code_problem_charset">Недопустимые символы для этого формата</string>
+
+    <!-- Card screen -->
+    <string name="card_title">Карта</string>
+    <string name="card_name_hint">Название карты</string>
+    <string name="card_no_codes">Нет кодов</string>
+    <string name="card_no_codes_hint">Добавьте код кнопкой ниже</string>
+    <string name="card_delete">Удалить карту</string>
+    <string name="card_delete_message">Карта будет удалена вместе со всеми кодами и фото.</string>
+    <string name="card_add_shortcut">Добавить на главный экран</string>
+    <string name="shortcut_created">Ярлык добавлен</string>
+    <string name="shortcut_failed">Не удалось добавить ярлык</string>
+    <string name="card_photos">Фото</string>
+    <string name="photo_delete">Удалить фото</string>
+    <string name="photo_delete_message">Фото будет удалено вместе с кодами, распознанными на нём.</string>
+    <string name="photo_make_cover">Сделать обложкой</string>
+    <string name="photo_edit">Изменить фото</string>
+    <string name="code_edit">Изменить код</string>
+    <string name="code_delete">Удалить код</string>
+    <string name="code_delete_message">Удалить этот код?</string>
+    <string name="code_text_label">Текст кода</string>
+    <string name="code_format_label">Формат</string>
+
+    <!-- Photo editor -->
+    <string name="editor_title">Изменение фото</string>
+    <string name="editor_tool_perspective">Перспектива</string>
+    <string name="editor_tool_crop">Обрезка</string>
+    <string name="editor_background">Фон</string>
+    <string name="editor_bg_color">Цвет</string>
+    <string name="editor_bg_blur">Размытие</string>
+    <string name="editor_blur_method">Тип размытия</string>
+    <string name="editor_blur_scaled">Мягкое</string>
+    <string name="editor_blur_edges">Растяжение краёв</string>
+    <string name="editor_blur_strength">Сила размытия</string>
+    <string name="editor_quality">Качество изображения</string>
+    <string name="editor_estimated_size">Примерный размер %s</string>
+    <string name="editor_reset">Сбросить</string>
+    <string name="editor_rotate">Повернуть</string>
+    <string name="editor_codes_found">Найденные на фото коды</string>
+    <string name="editor_no_codes">На фото коды не найдены</string>
+    <string name="editor_scanning">Сканирование…</string>
+    <string name="editor_save">Сохранить</string>
+    <string name="editor_saving">Сохранение</string>
+    <string name="editor_load_failed">Не удалось загрузить изображение</string>
+    <string name="editor_save_failed">Не удалось сохранить фото</string>
+    <string name="editor_card_ratio">Пропорции карты</string>
+    <string name="editor_drag_hint">Перетащите углы на края карты</string>
+    <string name="editor_discard">Отменить изменения</string>
+    <string name="editor_discard_message">Изменения этого фото не будут сохранены.</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Настройки</string>
+    <string name="settings_appearance">Оформление</string>
+    <string name="settings_theme">Тема</string>
+    <string name="theme_auto">Авто</string>
+    <string name="theme_light">Светлая</string>
+    <string name="theme_dark">Тёмная</string>
+    <string name="theme_oled">Чёрная</string>
+    <string name="settings_system_colors">Цвета системы</string>
+    <string name="settings_system_colors_desc">Использовать цвета обоев устройства</string>
+    <string name="settings_seed_color">Цвет</string>
+    <string name="settings_palette_style">Стиль палитры</string>
+    <string name="settings_spec_version">Спецификация цвета</string>
+    <string name="settings_display">Отображение</string>
+    <string name="settings_grid_columns">Колонки в режиме сетки</string>
+    <string name="settings_presentation">Показ кода</string>
+    <string name="settings_brightness">Повышать яркость экрана</string>
+    <string name="settings_brightness_desc">При показе кода на весь экран</string>
+    <string name="settings_brightness_level">Яркость</string>
+    <string name="settings_shortcut_target">Открывать по ярлыку на главном экране</string>
+    <string name="shortcut_target_show">Код</string>
+    <string name="shortcut_target_details">Карта</string>
+    <string name="settings_data">Данные</string>
+    <string name="settings_export">Экспорт</string>
+    <string name="settings_export_desc">Сохранить настройки и карты в zip-архив</string>
+    <string name="settings_import">Импорт</string>
+    <string name="settings_import_desc">Восстановить из zip-архива</string>
+    <string name="settings_about">О приложении</string>
+    <string name="backup_export_title">Экспорт</string>
+    <string name="backup_import_title">Импорт</string>
+    <string name="backup_section_settings">Настройки</string>
+    <string name="backup_section_cards">Карты</string>
+    <string name="backup_select_all">Выбрать все</string>
+    <string name="backup_deselect_all">Снять выбор</string>
+    <string name="backup_export_button">Экспортировать</string>
+    <string name="backup_import_button">Импортировать</string>
+    <string name="backup_exported">Архив сохранён</string>
+    <string name="backup_import_done">Импорт завершён</string>
+    <string name="backup_failed">Операция не выполнена</string>
+    <string name="backup_invalid">Этот архив не поддерживается</string>
+    <string name="backup_newer_schema">Архив создан более новой версией приложения</string>
+    <string name="backup_missing_photos">В архиве отсутствуют некоторые файлы фото</string>
+
+    <!-- About -->
+    <string name="about_title">О приложении</string>
+    <string name="about_version">Версия %1$s (%2$d)</string>
+    <string name="about_commit">Коммит %s</string>
+    <string name="about_description">Карты лояльности хранятся только на вашем устройстве.</string>
+    <string name="about_source">Исходный код</string>
+    <string name="about_licenses">Лицензии открытого ПО</string>
+</resources>

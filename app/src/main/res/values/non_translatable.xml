@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Locawa</string>
+    <string name="format_qr_code" translatable="false">QR Code</string>
+    <string name="format_data_matrix" translatable="false">Data Matrix</string>
+    <string name="format_aztec" translatable="false">Aztec</string>
+    <string name="format_pdf_417" translatable="false">PDF417</string>
+    <string name="format_ean_13" translatable="false">EAN-13</string>
+    <string name="format_ean_8" translatable="false">EAN-8</string>
+    <string name="format_upc_a" translatable="false">UPC-A</string>
+    <string name="format_upc_e" translatable="false">UPC-E</string>
+    <string name="format_code_128" translatable="false">Code 128</string>
+    <string name="format_code_39" translatable="false">Code 39</string>
+    <string name="format_code_93" translatable="false">Code 93</string>
+    <string name="format_itf" translatable="false">ITF</string>
+    <string name="format_codabar" translatable="false">Codabar</string>
+</resources>
