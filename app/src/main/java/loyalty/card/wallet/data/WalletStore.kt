@@ -224,7 +224,15 @@ class WalletStore(
         updateAndClean { d ->
             val dragged = d.card(draggedId)
             val target = d.card(targetId)
-            if (dragged == null || target == null || dragged.isFolder || target.isFolder || dragged.folderId != target.folderId) {
+            if (
+                dragged == null ||
+                target == null ||
+                draggedId == targetId ||
+                dragged.isFolder ||
+                target.isFolder ||
+                dragged.folderId != null ||
+                target.folderId != null
+            ) {
                 return@updateAndClean d
             }
             val id = d.nextId

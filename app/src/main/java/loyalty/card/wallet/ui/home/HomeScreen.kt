@@ -15,12 +15,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -29,6 +30,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -90,9 +92,13 @@ import loyalty.card.wallet.ui.icons.qr_code_2
 import loyalty.card.wallet.ui.icons.view_agenda
 import loyalty.card.wallet.ui.icons.view_list
 import java.io.File
+import loyalty.card.wallet.ui.icons.folder as folder_icon
 import loyalty.card.wallet.ui.icons.settings as settings_icon
 
-private const val FOLDER_HOVER_MS = 450L
+private const val FOLDER_HOVER_MS = 350L
+private const val EDGE_DWELL_MS = 180L
+private const val MERGE_INSET_FRACTION = 0.22f
+private val STACK_BAND = 58.dp
 
 /** Main list of cards; with a non-null [folderId] it shows the contents of that folder instead. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -114,42 +120,163 @@ fun HomeScreen(
     val context = LocalContext.current
     val density = LocalDensity.current
     val dd = rememberDragDropState<Long>()
-    val listState = LazyListState()
-    val gridState = LazyGridState()
+    val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
     var showGenerate by remember { mutableStateOf(false) }
     var editingTitle by remember { mutableStateOf(false) }
     var modeMenu by remember { mutableStateOf(false) }
     var listBounds by remember { mutableStateOf<Rect?>(null) }
     val photoActions = rememberPhotoActions(onReady = onPhotoReady)
 
-    val items = wallet?.itemsIn(folderId).orEmpty()
+    // Optimistic state bridges the gap between drop and disk persistence so items never flash back.
+    var pendingOrder by remember(folderId) { mutableStateOf<List<Long>?>(null) }
+    var pendingHiddenIds by remember(folderId) { mutableStateOf<Set<Long>>(emptySet()) }
+
+    val rawItems = wallet?.itemsIn(folderId).orEmpty()
+    val items =
+        remember(rawItems, pendingOrder, pendingHiddenIds) {
+            val visible = if (pendingHiddenIds.isEmpty()) rawItems else rawItems.filter { it.id !in pendingHiddenIds }
+            val order = pendingOrder ?: return@remember visible
+            val rank = order.withIndex().associate { it.value to it.index }
+            visible.sortedBy { rank[it.id] ?: Int.MAX_VALUE }
+        }
     val folder = if (folderId != null) wallet?.card(folderId) else null
     val dragged = dd.draggingId?.let { id -> items.firstOrNull { it.id == id } }
 
-    // Preview order while dragging: the dragged item takes the place of the nearest target.
-    val displayed = remember(items, dd.draggingId, dd.targetId) { displayOrder(items, dd.draggingId, dd.targetId) }
-
-    // Folder merge: hovering a card over a folder for a moment groups them.
+    var previewIndex by remember { mutableStateOf<Int?>(null) }
+    var folderTargetId by remember { mutableStateOf<Long?>(null) }
+    var mergeArmed by remember { mutableStateOf(false) }
     var hoverAnchor by remember { mutableStateOf<Offset?>(null) }
+    var edgeHoverSlot by remember { mutableStateOf<Int?>(null) }
+
+    val displayed =
+        remember(items, dd.draggingId, previewIndex) {
+            moveToIndex(items, dd.draggingId, previewIndex)
+        }
+
+    fun clearDragUiState() {
+        previewIndex = null
+        folderTargetId = null
+        mergeArmed = false
+        edgeHoverSlot = null
+    }
+
+    LaunchedEffect(dd.isActive, items.size) {
+        if (!dd.isActive) {
+            dd.slotRects.keys.removeAll { it >= items.size }
+            clearDragUiState()
+        }
+    }
+
+    fun evaluateTarget() {
+        val draggedId = dd.draggingId ?: return
+        val d = items.firstOrNull { it.id == draggedId } ?: return
+        val origIndex = items.indexOfFirst { it.id == draggedId }.takeIf { it >= 0 } ?: return
+        val curPreview = previewIndex ?: origIndex
+        if (dd.overAppBar) {
+            folderTargetId = null
+            mergeArmed = false
+            edgeHoverSlot = null
+            previewIndex = origIndex
+            return
+        }
+        val activeSlot =
+            folderTargetId?.let { fid -> displayed.indexOfFirst { it.id == fid }.takeIf { it >= 0 } } ?: curPreview
+        val hitSlot = dd.slotAt(dd.dragCenter, activeSlot) ?: return
+        if (hitSlot !in displayed.indices) return
+        val targetItem = displayed[hitSlot]
+
+        if (hitSlot == curPreview) {
+            folderTargetId = null
+            mergeArmed = false
+            edgeHoverSlot = null
+            return
+        }
+
+        // Inside a folder or dragging a folder: no folder nesting, always live-reorder.
+        if (folderId != null || d.isFolder) {
+            folderTargetId = null
+            mergeArmed = false
+            edgeHoverSlot = null
+            previewIndex = hitSlot
+            return
+        }
+
+        // Hovering over an existing folder keeps the folder stationary and arms drop-into-folder.
+        if (targetItem.isFolder) {
+            folderTargetId = targetItem.id
+            mergeArmed = true
+            edgeHoverSlot = null
+            return
+        }
+
+        // Root card over another card: center holds for folder merge; far side or edge dwell reorders live.
+        val hitRect = dd.slotRects[hitSlot] ?: return
+        val mergeRect = insetRect(hitRect, MERGE_INSET_FRACTION)
+        val p = dd.dragCenter
+        if (mergeRect.contains(p)) {
+            edgeHoverSlot = null
+            if (folderTargetId != targetItem.id) {
+                folderTargetId = targetItem.id
+                mergeArmed = false
+            }
+            return
+        }
+
+        val curRect = dd.slotRects[curPreview]
+        val beyondCenter =
+            curRect == null ||
+                (
+                    (p.x - hitRect.center.x) * (hitRect.center.x - curRect.center.x) +
+                        (p.y - hitRect.center.y) * (hitRect.center.y - curRect.center.y)
+                ) > 0f
+        if (beyondCenter) {
+            folderTargetId = null
+            mergeArmed = false
+            edgeHoverSlot = null
+            previewIndex = hitSlot
+        } else {
+            folderTargetId = null
+            mergeArmed = false
+            edgeHoverSlot = hitSlot
+        }
+    }
+
+    LaunchedEffect(dd.draggingId, dd.dragCenter, dd.overAppBar, dd.slotRects.size) {
+        if (dd.draggingId != null) evaluateTarget()
+    }
+
+    // Folder merge: hovering steadily inside the target card's center arms merge mode; releasing creates the folder.
     val tolerancePx = with(density) { 14.dp.toPx() }
-    LaunchedEffect(dd.targetId) { hoverAnchor = dd.dragCenter }
+    LaunchedEffect(dd.draggingId, folderTargetId) {
+        hoverAnchor = dd.dragCenter
+    }
     LaunchedEffect(dd.dragCenter) {
         val anchor = hoverAnchor
         if (anchor != null && movedBeyond(anchor, dd.dragCenter, tolerancePx)) hoverAnchor = dd.dragCenter
     }
-    LaunchedEffect(dd.targetId, hoverAnchor) {
+    LaunchedEffect(dd.draggingId, folderTargetId, hoverAnchor) {
         val draggedId = dd.draggingId ?: return@LaunchedEffect
-        val targetId = dd.targetId ?: return@LaunchedEffect
+        val targetId = folderTargetId ?: return@LaunchedEffect
         val w = wallet ?: return@LaunchedEffect
         val d = w.card(draggedId) ?: return@LaunchedEffect
         val t = w.card(targetId) ?: return@LaunchedEffect
-        if (d.isFolder || !t.isFolder || dd.overAppBar) return@LaunchedEffect
+        if (folderId != null || d.isFolder || t.isFolder || dd.overAppBar) return@LaunchedEffect
+        if (mergeArmed) return@LaunchedEffect
         delay(FOLDER_HOVER_MS)
-        if (dd.draggingId == draggedId && dd.targetId == targetId && !dd.overAppBar) {
-            val created = container.wallet.createFolderFromDrag(draggedId, targetId)
-            dd.cancelDrag()
+        if (dd.draggingId == draggedId && folderTargetId == targetId && !dd.overAppBar) {
+            mergeArmed = true
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-            if (created != null) snackbar.showSnackbar(context.getString(R.string.folder_created))
+        }
+    }
+
+    // Dwell on a near edge outside the merge zone slides the target out of the way.
+    LaunchedEffect(dd.draggingId, edgeHoverSlot) {
+        val slot = edgeHoverSlot ?: return@LaunchedEffect
+        delay(EDGE_DWELL_MS)
+        if (dd.draggingId != null && edgeHoverSlot == slot && !dd.overAppBar) {
+            previewIndex = slot
+            edgeHoverSlot = null
         }
     }
 
@@ -159,7 +286,7 @@ fun HomeScreen(
         val step = with(density) { 14.dp.toPx() }
         while (dd.isActive) {
             val bounds = listBounds
-            if (bounds != null) {
+            if (bounds != null && !dd.overAppBar) {
                 val y = dd.dragCenter.y
                 val delta =
                     when {
@@ -169,8 +296,12 @@ fun HomeScreen(
                     }
                 if (delta != 0f) {
                     val state = if (settings.displayMode == DisplayMode.GRID) gridState else listState
-                    state.scrollBy(delta)
-                    dd.retarget()
+                    val scrolled = state.scrollBy(delta)
+                    if (scrolled != 0f) {
+                        dd.shiftSlots(Offset(0f, -scrolled))
+                        hoverAnchor = hoverAnchor?.let { it + Offset(0f, -scrolled) }
+                        evaluateTarget()
+                    }
                 }
             }
             delay(16)
@@ -180,21 +311,67 @@ fun HomeScreen(
     fun handleDrop(result: DragResult<Long>) {
         // Drops apply to the live persisted order; a list captured by an earlier
         // recomposition can lag behind and swallow the change.
+        val dropPreviewIndex = previewIndex
+        val dropFolderTargetId = folderTargetId
+        val dropMergeArmed = mergeArmed
+        clearDragUiState()
+
         val data = container.wallet.state.value ?: return
         val d = data.card(result.draggedId) ?: return
         if (folderId != null && result.overAppBar) {
-            scope.launch { container.wallet.moveCard(result.draggedId, null, Int.MAX_VALUE) }
+            pendingHiddenIds = pendingHiddenIds + result.draggedId
+            scope.launch {
+                try {
+                    container.wallet.moveCard(result.draggedId, null, Int.MAX_VALUE)
+                } finally {
+                    pendingHiddenIds = pendingHiddenIds - result.draggedId
+                }
+            }
             onBack?.invoke()
             return
         }
-        val t = result.targetId?.let { data.card(it) }
-        if (t != null && !d.isFolder && t.isFolder && t.folderId == d.folderId) {
-            scope.launch { container.wallet.moveCard(result.draggedId, t.id, Int.MAX_VALUE) }
+        val targetCard = dropFolderTargetId?.let { data.card(it) }
+        if (targetCard != null && !d.isFolder && targetCard.isFolder && targetCard.folderId == d.folderId) {
+            pendingHiddenIds = pendingHiddenIds + result.draggedId
+            scope.launch {
+                try {
+                    container.wallet.moveCard(result.draggedId, targetCard.id, Int.MAX_VALUE)
+                } finally {
+                    pendingHiddenIds = pendingHiddenIds - result.draggedId
+                }
+            }
+            return
+        }
+        if (targetCard != null && dropMergeArmed && folderId == null && !d.isFolder && !targetCard.isFolder) {
+            pendingHiddenIds = pendingHiddenIds + result.draggedId
+            scope.launch {
+                try {
+                    val created = container.wallet.createFolderFromDrag(result.draggedId, targetCard.id)
+                    if (created != null) snackbar.showSnackbar(context.getString(R.string.folder_created))
+                } finally {
+                    pendingHiddenIds = pendingHiddenIds - result.draggedId
+                }
+            }
             return
         }
         val current = data.itemsIn(folderId)
-        val order = displayOrder(current, result.draggedId, result.targetId).map { it.id }
-        if (order != current.map { it.id }) scope.launch { container.wallet.reorder(folderId, order) }
+        val targetSlot =
+            if (targetCard != null) {
+                displayed.indexOfFirst { it.id == targetCard.id }.takeIf { it >= 0 }
+            } else {
+                dropPreviewIndex
+            }
+        val order = moveToIndex(current, result.draggedId, targetSlot).map { it.id }
+        if (order != current.map { it.id }) {
+            pendingOrder = order
+            scope.launch {
+                try {
+                    container.wallet.reorder(folderId, order)
+                } finally {
+                    if (pendingOrder == order) pendingOrder = null
+                }
+            }
+        }
     }
 
     fun handleAdd(action: AddAction) {
@@ -330,24 +507,34 @@ fun HomeScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = listModifier,
                             content = {
-                                items(displayed, key = { it.id }) { item ->
-                                    TileItem(
-                                        item,
-                                        data,
-                                        container.wallet.photos,
-                                        dd,
-                                        settings.showCardNames,
-                                        onOpenCard,
-                                        onOpenFolder,
-                                        ::handleDrop,
-                                        { hapticTick(haptics) },
-                                    )
+                                itemsIndexed(displayed, key = { _, item -> item.id }) { index, item ->
+                                    Box(modifier = Modifier.animateItem()) {
+                                        TileItem(
+                                            item,
+                                            index,
+                                            null,
+                                            data,
+                                            container.wallet.photos,
+                                            dd,
+                                            folderTargetId == item.id && dd.draggingId != item.id,
+                                            settings.showCardNames,
+                                            onOpenCard,
+                                            onOpenFolder,
+                                            {
+                                                previewIndex = items.indexOfFirst { it.id == item.id }.takeIf { it >= 0 }
+                                                hapticTick(haptics)
+                                            },
+                                            ::handleDrop,
+                                            ::clearDragUiState,
+                                        )
+                                    }
                                 }
                             },
                         )
                     }
                     DisplayMode.LIST, DisplayMode.STACK -> {
                         val stack = settings.displayMode == DisplayMode.STACK
+                        val bandPx = with(density) { STACK_BAND.toPx() }
                         LazyColumn(
                             state = listState,
                             contentPadding = contentPadding,
@@ -355,22 +542,33 @@ fun HomeScreen(
                             modifier = listModifier,
                         ) {
                             itemsIndexed(displayed, key = { _, item -> item.id }) { index, item ->
-                                val tile: @Composable () -> Unit = {
-                                    Box(modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                        TileItem(
-                                            item,
-                                            data,
-                                            container.wallet.photos,
-                                            dd,
-                                            settings.showCardNames,
-                                            onOpenCard,
-                                            onOpenFolder,
-                                            ::handleDrop,
-                                            { hapticTick(haptics) },
-                                        )
+                                val collapsed = stack && index < displayed.lastIndex
+                                val maxSlotHeightPx = if (collapsed) bandPx else null
+                                Box(modifier = Modifier.animateItem()) {
+                                    // Keep StackLayer in the tree across reorders so pointerInput is never disposed mid-drag.
+                                    StackLayer(collapsed = collapsed) {
+                                        Box(modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                            TileItem(
+                                                item,
+                                                index,
+                                                maxSlotHeightPx,
+                                                data,
+                                                container.wallet.photos,
+                                                dd,
+                                                folderTargetId == item.id && dd.draggingId != item.id,
+                                                settings.showCardNames,
+                                                onOpenCard,
+                                                onOpenFolder,
+                                                {
+                                                    previewIndex = items.indexOfFirst { it.id == item.id }.takeIf { it >= 0 }
+                                                    hapticTick(haptics)
+                                                },
+                                                ::handleDrop,
+                                                ::clearDragUiState,
+                                            )
+                                        }
                                     }
                                 }
-                                if (stack && index < displayed.lastIndex) StackLayer { tile() } else tile()
                             }
                         }
                     }
@@ -381,11 +579,8 @@ fun HomeScreen(
             val bounds = dd.draggedBounds
             if (dragged != null && bounds != null && data != null) {
                 val root = dd.rootPositionInWindow
-                CardTile(
-                    card = dragged,
-                    cover = data.coverOf(dragged.id),
-                    folderCovers = folderCovers(data, dragged),
-                    photoFiles = container.wallet.photos,
+                val folderAction = !dragged.isFolder && folderTargetId != null && mergeArmed
+                Box(
                     modifier =
                         Modifier
                             .zIndex(10f)
@@ -393,7 +588,31 @@ fun HomeScreen(
                                 translationX = dd.dragCenter.x - dd.grabOffset.x - root.x
                                 translationY = dd.dragCenter.y - dd.grabOffset.y - root.y
                             }.size(with(density) { bounds.width.toDp() }, with(density) { bounds.height.toDp() }),
-                )
+                ) {
+                    CardTile(
+                        card = dragged,
+                        cover = data.coverOf(dragged.id),
+                        folderCovers = folderCovers(data, dragged),
+                        photoFiles = container.wallet.photos,
+                        showName = settings.showCardNames,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    if (folderAction) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            shadowElevation = 4.dp,
+                            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = folder_icon,
+                                contentDescription = null,
+                                modifier = Modifier.padding(6.dp).size(18.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -432,17 +651,27 @@ private fun viewModeName(mode: DisplayMode): Int =
         DisplayMode.STACK -> R.string.view_mode_stack
     }
 
-internal fun displayOrder(
+private fun insetRect(
+    rect: Rect,
+    fraction: Float,
+): Rect {
+    val dx = rect.width * fraction
+    val dy = rect.height * fraction
+    return Rect(rect.left + dx, rect.top + dy, rect.right - dx, rect.bottom - dy)
+}
+
+internal fun moveToIndex(
     items: List<Card>,
     draggingId: Long?,
-    targetId: Long?,
+    targetIndex: Int?,
 ): List<Card> {
-    if (draggingId == null || targetId == null || draggingId == targetId) return items
+    if (draggingId == null || targetIndex == null) return items
     val dragged = items.firstOrNull { it.id == draggingId } ?: return items
-    val base = items.filter { it.id != draggingId }
-    val index = base.indexOfFirst { it.id == targetId }
-    if (index < 0) return items
-    return base.toMutableList().apply { add(index, dragged) }
+    val currentIndex = items.indexOfFirst { it.id == draggingId }
+    if (currentIndex < 0 || currentIndex == targetIndex) return items
+    val base = items.filter { it.id != draggingId }.toMutableList()
+    base.add(targetIndex.coerceIn(0, base.size), dragged)
+    return base
 }
 
 private fun folderCovers(
@@ -453,14 +682,18 @@ private fun folderCovers(
 @Composable
 private fun TileItem(
     item: Card,
+    slotIndex: Int,
+    maxSlotHeightPx: Float?,
     wallet: WalletData,
     photoFiles: PhotoFiles,
     dd: DragDropState<Long>,
+    highlighted: Boolean,
     showCardNames: Boolean,
     onOpenCard: (Long) -> Unit,
     onOpenFolder: (Long) -> Unit,
+    onDragStarted: () -> Unit,
     onDrop: (DragResult<Long>) -> Unit,
-    haptics: () -> Unit,
+    onCancel: () -> Unit,
 ) {
     val count =
         if (item.isFolder) {
@@ -469,7 +702,6 @@ private fun TileItem(
         } else {
             null
         }
-    val isTarget = dd.targetId == item.id && dd.draggingId != item.id
     val isDragged = dd.draggingId == item.id
     CardTile(
         card = item,
@@ -477,25 +709,39 @@ private fun TileItem(
         folderCovers = if (item.isFolder) folderCovers(wallet, item) else emptyList(),
         photoFiles = photoFiles,
         countText = count,
-        highlighted = isTarget,
+        highlighted = highlighted,
         dimmed = isDragged,
         showName = showCardNames,
         onClick = { if (item.isFolder) onOpenFolder(item.id) else onOpenCard(item.id) },
         modifier =
             Modifier
                 .fillMaxWidth()
-                .dragDropItem(dd, item.id, onDragStarted = haptics, onDrop = onDrop)
-                .graphicsLayer { alpha = if (isDragged) 0.35f else 1f },
+                .dragDropItem(
+                    state = dd,
+                    id = item.id,
+                    slotIndex = slotIndex,
+                    freezeSlotsWhileActive = true,
+                    maxSlotHeightPx = maxSlotHeightPx,
+                    onDragStarted = onDragStarted,
+                    onDrop = onDrop,
+                    onCancel = onCancel,
+                ).graphicsLayer { alpha = if (isDragged) 0.35f else 1f },
     )
 }
 
-/** Reports only the top band of the card so the next one overlaps it, like a stack of cards. */
+/** Reports only the top band of the card when [collapsed] so the next one overlaps it, like a stack of cards. */
 @Composable
-private fun StackLayer(content: @Composable () -> Unit) {
+private fun StackLayer(
+    collapsed: Boolean,
+    content: @Composable () -> Unit,
+) {
     Layout(content = { content() }, modifier = Modifier.fillMaxWidth()) { measurable, constraints ->
-        val placeable = measurable.first().measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
-        val band = 58.dp.roundToPx()
-        layout(placeable.width, minOf(placeable.height, band)) { placeable.place(0, 0) }
+        val placeable =
+            measurable.first().measure(
+                if (collapsed) constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity) else constraints,
+            )
+        val height = if (collapsed) minOf(placeable.height, STACK_BAND.roundToPx()) else placeable.height
+        layout(placeable.width, height) { placeable.place(0, 0) }
     }
 }
 

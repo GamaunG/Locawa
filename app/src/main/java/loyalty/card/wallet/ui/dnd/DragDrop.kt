@@ -2,6 +2,7 @@ package loyalty.card.wallet.ui.dnd
 
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -16,15 +17,21 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import kotlin.math.abs
+import kotlin.math.hypot
 
 /**
- * Long-press drag and drop for a set of keyed items. Items report their window
- * bounds; the state tracks the dragged key, the finger position and the nearest
- * target, and the layout renders the ghost in a root overlay.
+ * Long-press drag and drop for a set of keyed items. Items report their visual
+ * bounds (and optionally index-keyed slot bounds for live-reordering lists);
+ * the state tracks the dragged key, the finger position and the target with
+ * boundary hysteresis, and the layout renders the ghost in a root overlay.
  */
 @Stable
-class DragDropState<T : Any> {
+class DragDropState<T : Any>(
+    private val hysteresisPx: Float = 0f,
+) {
     var draggingId by mutableStateOf<T?>(null)
         private set
     var dragCenter by mutableStateOf(Offset.Zero)
@@ -39,6 +46,8 @@ class DragDropState<T : Any> {
     var appBarBounds by mutableStateOf<Rect?>(null)
         private set
     val itemBounds: MutableMap<T, Rect> = mutableStateMapOf()
+    val slotBounds: MutableMap<T, Rect> = mutableStateMapOf()
+    val slotRects: MutableMap<Int, Rect> = mutableStateMapOf()
 
     val isActive: Boolean get() = draggingId != null
     val overAppBar: Boolean get() = appBarBounds?.contains(dragCenter) == true
@@ -52,22 +61,62 @@ class DragDropState<T : Any> {
         draggedBounds = bounds
         dragCenter = fingerInWindow
         grabOffset = fingerInWindow - bounds.topLeft
-        retarget()
+        targetId = null
     }
 
     fun dragBy(delta: Offset) {
+        if (draggingId == null) return
         dragCenter += delta
         retarget()
     }
 
     fun retarget() {
         val id = draggingId ?: return
-        targetId =
-            itemBounds
-                .filterKeys { it != id }
-                .entries
-                .minByOrNull { (_, b) -> distanceSquared(b.center, dragCenter) }
-                ?.key
+        if (overAppBar) {
+            targetId = null
+            return
+        }
+        if (slotBounds.isEmpty()) return
+        val next = hitTest(slotBounds, dragCenter, targetId ?: id)
+        targetId = if (next == id) null else next
+    }
+
+    fun slotAt(
+        point: Offset,
+        currentSlot: Int?,
+    ): Int? {
+        if (slotRects.isEmpty()) return currentSlot
+        return hitTest(slotRects, point, currentSlot)
+    }
+
+    fun shiftSlots(delta: Offset) {
+        if (delta == Offset.Zero) return
+        slotRects.keys.toList().forEach { key ->
+            slotRects[key]?.let { slotRects[key] = it.translate(delta) }
+        }
+        slotBounds.keys.toList().forEach { key ->
+            slotBounds[key]?.let { slotBounds[key] = it.translate(delta) }
+        }
+    }
+
+    private fun <K> hitTest(
+        rects: Map<K, Rect>,
+        point: Offset,
+        current: K?,
+    ): K? {
+        val curRect = current?.let { rects[it] }
+        if (curRect != null && curRect.inflate(hysteresisPx).contains(point)) {
+            return current
+        }
+        rects.entries
+            .firstOrNull { (_, r) -> r.contains(point) }
+            ?.key
+            ?.let { return it }
+        val best = rects.entries.minByOrNull { (_, r) -> distanceSquared(r.center, point) } ?: return current
+        if (curRect == null) return best.key
+        val dBest = hypot(best.value.center.x - point.x, best.value.center.y - point.y)
+        val dCur = hypot(curRect.center.x - point.x, curRect.center.y - point.y)
+        return if (dBest + hysteresisPx < dCur) best.key else current
     }
 
     fun updateAppBarBounds(rect: Rect?) {
@@ -106,16 +155,26 @@ data class DragResult<T : Any>(
 )
 
 @Composable
-fun <T : Any> rememberDragDropState(): DragDropState<T> = remember { DragDropState() }
+fun <T : Any> rememberDragDropState(): DragDropState<T> {
+    val hysteresisPx = with(LocalDensity.current) { 8.dp.toPx() }
+    return remember(hysteresisPx) { DragDropState(hysteresisPx) }
+}
 
 /** Marker for the overlay root; converts window coordinates to the overlay's local space. */
 fun Modifier.dragDropRoot(state: DragDropState<*>): Modifier = onGloballyPositioned { state.rootPositionInWindow = it.positionInWindow() }
 
-/** Registers an item for drag and drop; [onDrop] receives the result of a finished drag. */
+/**
+ * Registers an item for drag and drop; [onDrop] receives the result of a finished drag.
+ * Pass [slotIndex] with [freezeSlotsWhileActive] when the list animates live reorder
+ * previews so slot geometry stays anchored while cards slide between slots.
+ */
 @Composable
 fun <T : Any> Modifier.dragDropItem(
     state: DragDropState<T>,
     id: T,
+    slotIndex: Int? = null,
+    freezeSlotsWhileActive: Boolean = false,
+    maxSlotHeightPx: Float? = null,
     enabled: Boolean = true,
     onDragStarted: () -> Unit = {},
     onDrop: (DragResult<T>) -> Unit = {},
@@ -125,9 +184,36 @@ fun <T : Any> Modifier.dragDropItem(
     val currentOnDrop = rememberUpdatedState(onDrop)
     val currentOnCancel = rememberUpdatedState(onCancel)
     val currentOnStarted = rememberUpdatedState(onDragStarted)
+    DisposableEffect(id) {
+        onDispose {
+            state.itemBounds.remove(id)
+            if (slotIndex == null && !state.isActive) state.slotBounds.remove(id)
+        }
+    }
+    if (slotIndex != null) {
+        DisposableEffect(slotIndex) {
+            onDispose { if (!state.isActive) state.slotRects.remove(slotIndex) }
+        }
+    }
     return this
-        .onGloballyPositioned { state.itemBounds[id] = it.boundsInWindow() }
-        .pointerInput(id) {
+        .onGloballyPositioned {
+            if (!it.isAttached) return@onGloballyPositioned
+            val bounds = it.boundsInWindow()
+            state.itemBounds[id] = bounds
+            val slotRect =
+                if (maxSlotHeightPx != null && bounds.height > maxSlotHeightPx) {
+                    bounds.copy(bottom = bounds.top + maxSlotHeightPx)
+                } else {
+                    bounds
+                }
+            if (slotIndex != null) {
+                if (!state.isActive || !freezeSlotsWhileActive || slotIndex !in state.slotRects) {
+                    state.slotRects[slotIndex] = slotRect
+                }
+            } else if (!state.isActive || !freezeSlotsWhileActive || id !in state.slotBounds) {
+                state.slotBounds[id] = slotRect
+            }
+        }.pointerInput(id) {
             detectDragGesturesAfterLongPress(
                 onDragStart = { pos ->
                     val topLeft = state.itemBounds[id]?.topLeft ?: return@detectDragGesturesAfterLongPress
