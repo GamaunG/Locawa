@@ -73,11 +73,14 @@
     <string name="shortcut_created">Shortcut added</string>
     <string name="shortcut_failed">Could not add a shortcut</string>
     <string name="card_photos">Photos</string>
+    <string name="card_view">Card view</string>
+    <string name="card_color_title">Card color</string>
     <string name="photo_delete">Delete photo</string>
     <string name="photo_delete_message">The photo and the codes scanned from it will be deleted.</string>
     <string name="photo_make_cover">Set as cover</string>
     <string name="photo_edit">Edit photo</string>
     <string name="code_edit">Edit code</string>
+    <string name="code_make_main">Set as main</string>
     <string name="code_delete">Delete code</string>
     <string name="code_delete_message">Delete this code?</string>
     <string name="code_text_label">Code text</string>
@@ -124,6 +127,8 @@
     <string name="settings_palette_style">Palette style</string>
     <string name="settings_spec_version">Color specification</string>
     <string name="settings_display">Display</string>
+    <string name="settings_show_card_names">Show card names</string>
+    <string name="settings_show_card_names_desc">On the main screen</string>
     <string name="settings_grid_columns">Columns in grid view</string>
     <string name="settings_presentation">Code presentation</string>
     <string name="settings_brightness">Increase screen brightness</string>

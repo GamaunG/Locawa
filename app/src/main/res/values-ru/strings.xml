@@ -77,11 +77,14 @@
     <string name="shortcut_created">Ярлык добавлен</string>
     <string name="shortcut_failed">Не удалось добавить ярлык</string>
     <string name="card_photos">Фото</string>
+    <string name="card_view">Вид карты</string>
+    <string name="card_color_title">Цвет карты</string>
     <string name="photo_delete">Удалить фото</string>
     <string name="photo_delete_message">Фото будет удалено вместе с кодами, распознанными на нём.</string>
     <string name="photo_make_cover">Сделать обложкой</string>
     <string name="photo_edit">Изменить фото</string>
     <string name="code_edit">Изменить код</string>
+    <string name="code_make_main">Установить основным</string>
     <string name="code_delete">Удалить код</string>
     <string name="code_delete_message">Удалить этот код?</string>
     <string name="code_text_label">Текст кода</string>
@@ -128,6 +131,8 @@
     <string name="settings_palette_style">Стиль палитры</string>
     <string name="settings_spec_version">Спецификация цвета</string>
     <string name="settings_display">Отображение</string>
+    <string name="settings_show_card_names">Показывать названия карт</string>
+    <string name="settings_show_card_names_desc">На главном экране</string>
     <string name="settings_grid_columns">Колонки в режиме сетки</string>
     <string name="settings_presentation">Показ кода</string>
     <string name="settings_brightness">Повышать яркость экрана</string>

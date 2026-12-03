@@ -59,11 +59,7 @@ fun ShowScreen(
     onBack: () -> Unit,
 ) {
     val wallet by container.wallet.state.collectAsStateWithLifecycle()
-    val settings by container.settings.flow.collectAsStateWithLifecycle(
-        initialValue =
-            loyalty.card.wallet.data
-                .AppSettings(),
-    )
+    val settings by container.settingsState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val card = wallet?.card(cardId)
     val codes = wallet?.codesOf(cardId).orEmpty()

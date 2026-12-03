@@ -51,6 +51,8 @@ data class AppSettings(
     val shortcutTarget: ShortcutTarget = ShortcutTarget.SHOW,
     val gridColumns: Int = 2,
     val displayMode: DisplayMode = DisplayMode.LIST,
+    /** Show card names on the main screen. */
+    val showCardNames: Boolean = false,
 )
 
 /** Backup-friendly mirror of [AppSettings]. */
@@ -66,6 +68,7 @@ data class SettingsJson(
     val shortcutTarget: ShortcutTarget = ShortcutTarget.SHOW,
     val gridColumns: Int = 2,
     val displayMode: DisplayMode = DisplayMode.LIST,
+    val showCardNames: Boolean = false,
 )
 
 private val Context.prefs: DataStore<Preferences> by preferencesDataStore("settings")
@@ -90,6 +93,7 @@ class SettingsStore(
             val shortcutTarget = stringPreferencesKey("shortcutTarget")
             val gridColumns = intPreferencesKey("gridColumns")
             val displayMode = stringPreferencesKey("displayMode")
+            val showCardNames = booleanPreferencesKey("showCardNames")
         }
 
     private fun Preferences.toSettings(): AppSettings {
@@ -105,6 +109,7 @@ class SettingsStore(
             shortcutTarget = enumOr(this[keys.shortcutTarget], d.shortcutTarget),
             gridColumns = (this[keys.gridColumns] ?: d.gridColumns).coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS),
             displayMode = enumOr(this[keys.displayMode], d.displayMode),
+            showCardNames = this[keys.showCardNames] ?: d.showCardNames,
         )
     }
 
@@ -137,6 +142,8 @@ class SettingsStore(
 
     suspend fun setDisplayMode(v: DisplayMode) = context.prefs.edit { it[keys.displayMode] = v.name }
 
+    suspend fun setShowCardNames(v: Boolean) = context.prefs.edit { it[keys.showCardNames] = v }
+
     fun toJson(s: AppSettings): JsonObject =
         json
             .encodeToJsonElement(
@@ -152,6 +159,7 @@ class SettingsStore(
                     s.shortcutTarget,
                     s.gridColumns,
                     s.displayMode,
+                    s.showCardNames,
                 ),
             ).jsonObject
 
@@ -170,6 +178,7 @@ class SettingsStore(
             it[keys.shortcutTarget] = s.shortcutTarget.name
             it[keys.gridColumns] = s.gridColumns.coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS)
             it[keys.displayMode] = s.displayMode.name
+            it[keys.showCardNames] = s.showCardNames
         }
     }
 

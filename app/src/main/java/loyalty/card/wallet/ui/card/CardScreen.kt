@@ -70,11 +70,14 @@ import loyalty.card.wallet.barcode.BarcodeFormat
 import loyalty.card.wallet.barcode.BarcodeGenerator
 import loyalty.card.wallet.data.Code
 import loyalty.card.wallet.data.Photo
+import loyalty.card.wallet.ui.components.AppDialog
 import loyalty.card.wallet.ui.components.AppDropdownMenu
 import loyalty.card.wallet.ui.components.AppDropdownMenuItem
 import loyalty.card.wallet.ui.components.AppSnackbarHost
 import loyalty.card.wallet.ui.components.AppTextFieldDone
+import loyalty.card.wallet.ui.components.ColorSwatchPicker
 import loyalty.card.wallet.ui.components.ConfirmDestructiveDialog
+import loyalty.card.wallet.ui.components.DialogButton
 import loyalty.card.wallet.ui.components.TooltipIconButton
 import loyalty.card.wallet.ui.dnd.DragDropState
 import loyalty.card.wallet.ui.dnd.DragResult
@@ -83,6 +86,7 @@ import loyalty.card.wallet.ui.dnd.dragDropRoot
 import loyalty.card.wallet.ui.dnd.rememberDragDropState
 import loyalty.card.wallet.ui.home.AddFabMenu
 import loyalty.card.wallet.ui.home.GenerateCodeDialog
+import loyalty.card.wallet.ui.home.GeneratedPreview
 import loyalty.card.wallet.ui.home.MiniTile
 import loyalty.card.wallet.ui.home.rememberPhotoActions
 import loyalty.card.wallet.ui.icons.arrow_back
@@ -125,6 +129,8 @@ fun CardScreen(
     var confirmDeletePhoto by remember { mutableStateOf<Photo?>(null) }
     var showGenerate by remember { mutableStateOf(false) }
     var codeMenuOpen by remember { mutableStateOf(false) }
+    var codeMenuFor by remember { mutableStateOf<Code?>(null) }
+    var showCardColor by remember { mutableStateOf(false) }
 
     val codeDd = rememberDragDropState<Long>()
     val photoDd = rememberDragDropState<Long>()
@@ -203,10 +209,12 @@ fun CardScreen(
                             leadingIcon = loyalty.card.wallet.ui.icons.add_to_home_screen,
                             onClick = {
                                 menuOpen = false
+                                val coverIcon = photos.firstOrNull()?.let { container.wallet.photos.file(it.file) }
                                 val ok =
                                     container.shortcuts.requestPin(
                                         cardId,
                                         card?.name?.takeIf { it.isNotBlank() } ?: context.getString(R.string.card_title),
+                                        coverIcon,
                                     )
                                 scope.launch {
                                     snackbar.showSnackbar(
@@ -282,9 +290,6 @@ fun CardScreen(
                                     code = code,
                                     selected = page == currentIndex,
                                     onOpen = { onShow(page) },
-                                    onMenu = {
-                                        codeMenuOpen = true
-                                    },
                                 )
                             }
                         }
@@ -300,22 +305,29 @@ fun CardScreen(
                                 expanded = codeMenuOpen,
                                 onDismissRequest = { codeMenuOpen = false },
                             ) {
-                                AppDropdownMenuItem(
-                                    text = stringResource(R.string.code_edit),
-                                    leadingIcon = loyalty.card.wallet.ui.icons.edit,
-                                    onClick = {
-                                        codeMenuOpen = false
-                                        editingCode = currentCode
-                                    },
-                                )
-                                AppDropdownMenuItem(
-                                    text = stringResource(R.string.code_delete),
-                                    leadingIcon = loyalty.card.wallet.ui.icons.delete,
-                                    onClick = {
-                                        codeMenuOpen = false
-                                        confirmDeleteCode = currentCode
-                                    },
-                                )
+                                currentCode.let { code ->
+                                    CodeMenuItems(
+                                        code = code,
+                                        isFirst = codes.firstOrNull()?.id == code.id,
+                                        onMakeMain = {
+                                            codeMenuOpen = false
+                                            scope.launch {
+                                                container.wallet.reorderCodes(
+                                                    cardId,
+                                                    listOf(code.id) + codes.filter { it.id != code.id }.map { it.id },
+                                                )
+                                            }
+                                        },
+                                        onEdit = {
+                                            codeMenuOpen = false
+                                            editingCode = code
+                                        },
+                                        onDelete = {
+                                            codeMenuOpen = false
+                                            confirmDeleteCode = code
+                                        },
+                                    )
+                                }
                             }
                         }
                         if (codes.size > 1) {
@@ -357,16 +369,41 @@ fun CardScreen(
                     ) {
                         items(codes.size, key = { codes[it].id }) { i ->
                             val code = codes[i]
-                            MiniTile(
-                                selected = i == currentIndex,
-                                onClick = { scope.launch { pagerState.animateScrollToPage(i) } },
-                                modifier =
-                                    Modifier
-                                        .width(104.dp)
-                                        .dragDropItem(codeDd, code.id, onDragStarted = { hapticTick() }, onDrop = ::handleCodeDrop)
-                                        .graphicsLayer { alpha = if (codeDd.draggingId == code.id) 0.3f else 1f },
-                            ) {
-                                CodeThumbnail(code)
+                            Box {
+                                MiniTile(
+                                    selected = i == currentIndex,
+                                    onClick = { codeMenuFor = code },
+                                    modifier =
+                                        Modifier
+                                            .width(104.dp)
+                                            .dragDropItem(codeDd, code.id, onDragStarted = { hapticTick() }, onDrop = ::handleCodeDrop)
+                                            .graphicsLayer { alpha = if (codeDd.draggingId == code.id) 0.3f else 1f },
+                                ) {
+                                    CodeThumbnail(code)
+                                }
+                                AppDropdownMenu(expanded = codeMenuFor == code, onDismissRequest = { codeMenuFor = null }) {
+                                    CodeMenuItems(
+                                        code = code,
+                                        isFirst = i == 0,
+                                        onMakeMain = {
+                                            codeMenuFor = null
+                                            scope.launch {
+                                                container.wallet.reorderCodes(
+                                                    cardId,
+                                                    listOf(code.id) + codes.filter { it.id != code.id }.map { it.id },
+                                                )
+                                            }
+                                        },
+                                        onEdit = {
+                                            codeMenuFor = null
+                                            editingCode = code
+                                        },
+                                        onDelete = {
+                                            codeMenuFor = null
+                                            confirmDeleteCode = code
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
@@ -444,6 +481,29 @@ fun CardScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+
+                // Card face for photo-less cards: the generated preview shown on
+                // the main screen; tap to recolor it.
+                if (photos.isEmpty() && card != null) {
+                    Text(
+                        text = stringResource(R.string.card_view),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 20.dp, top = 4.dp),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 88.dp, top = 6.dp, bottom = 12.dp),
+                    ) {
+                        MiniTile(
+                            selected = showCardColor,
+                            onClick = { showCardColor = true },
+                            modifier = Modifier.width(152.dp),
+                        ) {
+                            GeneratedPreview(card.name, card.color)
                         }
                     }
                 }
@@ -554,6 +614,22 @@ fun CardScreen(
             },
         )
     }
+    if (showCardColor && card != null) {
+        AppDialog(
+            onDismiss = { showCardColor = false },
+            title = stringResource(R.string.card_color_title),
+            confirm = DialogButton(text = stringResource(R.string.ok)),
+            dismiss = DialogButton(text = stringResource(R.string.cancel)),
+        ) {
+            ColorSwatchPicker(
+                selected = card.color,
+                onSelect = { color -> scope.launch { container.wallet.setCardColor(card.id, color) } },
+                customTitle = stringResource(R.string.card_color_title),
+                confirmText = stringResource(R.string.ok),
+                cancelText = stringResource(R.string.cancel),
+            )
+        }
+    }
 }
 
 /** Scrolls a horizontal row while a dragged item is near its edges. */
@@ -601,13 +677,40 @@ private fun <T> reorder(
     return base.toMutableList().apply { add(index, dragged) }
 }
 
+/** Context actions of a single code, shared by the tile menu and the pager menu. */
+@Composable
+private fun CodeMenuItems(
+    code: Code,
+    isFirst: Boolean,
+    onMakeMain: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    if (!isFirst) {
+        AppDropdownMenuItem(
+            text = stringResource(R.string.code_make_main),
+            leadingIcon = loyalty.card.wallet.ui.icons.flip_to_front,
+            onClick = onMakeMain,
+        )
+    }
+    AppDropdownMenuItem(
+        text = stringResource(R.string.code_edit),
+        leadingIcon = loyalty.card.wallet.ui.icons.edit,
+        onClick = onEdit,
+    )
+    AppDropdownMenuItem(
+        text = stringResource(R.string.code_delete),
+        leadingIcon = loyalty.card.wallet.ui.icons.delete,
+        onClick = onDelete,
+    )
+}
+
 /** Main code presentation: barcode over its text, tap to open full screen. */
 @Composable
 private fun CodeBlock(
     code: Code,
     selected: Boolean,
     onOpen: () -> Unit,
-    onMenu: () -> Unit,
 ) {
     val format = BarcodeFormat.fromName(code.format) ?: BarcodeFormat.QR_CODE
     Surface(

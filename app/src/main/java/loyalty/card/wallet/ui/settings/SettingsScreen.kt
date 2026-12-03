@@ -34,7 +34,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import loyalty.card.wallet.AppContainer
 import loyalty.card.wallet.R
-import loyalty.card.wallet.data.AppSettings
 import loyalty.card.wallet.data.Backup
 import loyalty.card.wallet.data.SettingsStore.Companion.MAX_GRID_COLUMNS
 import loyalty.card.wallet.data.SettingsStore.Companion.MIN_GRID_COLUMNS
@@ -72,7 +71,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenAbout: () -> Unit,
 ) {
-    val settings by container.settings.flow.collectAsStateWithLifecycle(initialValue = AppSettings())
+    val settings by container.settingsState.collectAsStateWithLifecycle()
     val wallet by container.wallet.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -202,6 +201,13 @@ fun SettingsScreen(
 
             SectionHeader(title = stringResource(R.string.settings_display), icon = grid_view)
             GroupedCard {
+                SettingToggleRow(
+                    title = stringResource(R.string.settings_show_card_names),
+                    desc = stringResource(R.string.settings_show_card_names_desc),
+                    checked = s.showCardNames,
+                    onCheckedChange = { on -> scope.launch { container.settings.setShowCardNames(on) } },
+                )
+                SettingDivider()
                 SettingInlineRow(title = stringResource(R.string.settings_grid_columns)) {
                     AppButtonGroup(
                         options = (MIN_GRID_COLUMNS..MAX_GRID_COLUMNS).map { it.toString() },
@@ -222,12 +228,17 @@ fun SettingsScreen(
                 )
                 if (s.brightnessEnabled) {
                     SettingDivider()
+                    // Live preview only while dragging; the value is persisted once released.
+                    var level by remember(s.brightnessLevel) { mutableStateOf(s.brightnessLevel) }
                     SettingSliderRow(
                         title = stringResource(R.string.settings_brightness_level),
-                        value = s.brightnessLevel,
+                        value = level,
                         range = 10f..100f,
                         valueLabel = { "$it%" },
-                        onValueChange = { v -> scope.launch { container.settings.setBrightnessLevel(v) } },
+                        onValueChange = { v -> level = v },
+                        onValueChangeFinished = {
+                            scope.launch { container.settings.setBrightnessLevel(level) }
+                        },
                     )
                 }
                 SettingDivider()

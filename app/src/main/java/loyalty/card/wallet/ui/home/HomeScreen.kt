@@ -64,7 +64,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import loyalty.card.wallet.AppContainer
 import loyalty.card.wallet.R
-import loyalty.card.wallet.data.AppSettings
 import loyalty.card.wallet.data.Card
 import loyalty.card.wallet.data.DEFAULT_CARD_COLOR
 import loyalty.card.wallet.data.DisplayMode
@@ -108,7 +107,7 @@ fun HomeScreen(
     onBack: (() -> Unit)? = null,
 ) {
     val wallet by container.wallet.state.collectAsStateWithLifecycle()
-    val settings by container.settings.flow.collectAsStateWithLifecycle(initialValue = AppSettings())
+    val settings by container.settingsState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val haptics = LocalHapticFeedback.current
@@ -334,6 +333,7 @@ fun HomeScreen(
                                         data,
                                         container.wallet.photos,
                                         dd,
+                                        settings.showCardNames,
                                         onOpenCard,
                                         onOpenFolder,
                                         ::handleDrop,
@@ -359,6 +359,7 @@ fun HomeScreen(
                                             data,
                                             container.wallet.photos,
                                             dd,
+                                            settings.showCardNames,
                                             onOpenCard,
                                             onOpenFolder,
                                             ::handleDrop,
@@ -452,6 +453,7 @@ private fun TileItem(
     wallet: WalletData,
     photoFiles: PhotoFiles,
     dd: DragDropState<Long>,
+    showCardNames: Boolean,
     onOpenCard: (Long) -> Unit,
     onOpenFolder: (Long) -> Unit,
     onDrop: (DragResult<Long>) -> Unit,
@@ -474,6 +476,7 @@ private fun TileItem(
         countText = count,
         highlighted = isTarget,
         dimmed = isDragged,
+        showName = showCardNames,
         onClick = { if (item.isFolder) onOpenFolder(item.id) else onOpenCard(item.id) },
         modifier =
             Modifier

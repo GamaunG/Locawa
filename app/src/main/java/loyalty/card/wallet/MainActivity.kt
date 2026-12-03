@@ -14,7 +14,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import loyalty.card.wallet.data.AppSettings
 import loyalty.card.wallet.data.ShortcutTarget
 import loyalty.card.wallet.ui.LocawaApp
 import loyalty.card.wallet.ui.Routes
@@ -30,12 +29,14 @@ class MainActivity : ComponentActivity() {
         val shortcutCard = consumeShortcut(intent)
 
         // The splash stays until the wallet is read so a shortcut opens its card
-        // directly, without composing the home screen first.
+        // directly, without composing the home screen first; the theme waits for
+        // the stored settings so the first frame is never the default palette.
         var startRoute by mutableStateOf(Routes.HOME)
         var ready by mutableStateOf(false)
         splash.setKeepOnScreenCondition { !ready }
         if (savedInstanceState == null && shortcutCard != null) {
             lifecycleScope.launch {
+                container.settings.flow.first()
                 val data = container.wallet.awaitLoaded()
                 startRoute =
                     if (data.card(shortcutCard) == null) {
@@ -47,11 +48,14 @@ class MainActivity : ComponentActivity() {
                 ready = true
             }
         } else {
-            ready = true
+            lifecycleScope.launch {
+                container.settings.flow.first()
+                ready = true
+            }
         }
 
         setContent {
-            val settings by container.settings.flow.collectAsStateWithLifecycle(initialValue = AppSettings())
+            val settings by container.settingsState.collectAsStateWithLifecycle()
             LocawaTheme(settings = settings) {
                 LocawaApp(container = container, startRoute = startRoute)
             }

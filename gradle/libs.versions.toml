@@ -8,6 +8,7 @@ splashscreen = "1.2.0"
 lifecycle = "2.11.1"
 navigation = "2.10.2"
 datastore = "1.3.0"
+navigationevent = "1.2.0"
 exifinterface = "1.4.2"
 materialkolor = "6.1.0"
 zxingCpp = "3.2.1"
@@ -25,6 +26,7 @@ androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-ru
 androidx-lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
 androidx-navigation-compose = { module = "androidx.navigation:navigation-compose", version.ref = "navigation" }
 androidx-datastore-preferences = { module = "androidx.datastore:datastore-preferences", version.ref = "datastore" }
+androidx-navigationevent = { module = "androidx.navigationevent:navigationevent-android", version.ref = "navigationevent" }
 androidx-exifinterface = { module = "androidx.exifinterface:exifinterface", version.ref = "exifinterface" }
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
 compose-foundation = { module = "androidx.compose.foundation:foundation" }

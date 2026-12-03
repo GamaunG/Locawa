@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -35,7 +34,6 @@ import loyalty.card.wallet.data.CARD_RATIO
 import loyalty.card.wallet.data.Card
 import loyalty.card.wallet.data.Photo
 import loyalty.card.wallet.data.PhotoFiles
-import loyalty.card.wallet.ui.icons.credit_card_heart
 
 /** Card-shaped tile: cover photo, generated preview or a folder collage, with a name overlay. */
 @Composable
@@ -50,7 +48,7 @@ fun CardTile(
     onClick: (() -> Unit)? = null,
     highlighted: Boolean = false,
     dimmed: Boolean = false,
-    compactOverlay: Boolean = false,
+    showName: Boolean = true,
 ) {
     val shape = RoundedCornerShape(corner)
     Surface(
@@ -74,9 +72,9 @@ fun CardTile(
             when {
                 card.isFolder -> FolderCollage(folderCovers, photoFiles, card.color)
                 cover != null -> CoverImage(cover, photoFiles)
-                else -> GeneratedPreview(card.name, card.color)
+                else -> GeneratedPreview(card.name, card.color, showName = showName)
             }
-            if (!compactOverlay) {
+            if (showName) {
                 Box(
                     modifier =
                         Modifier
@@ -176,6 +174,7 @@ fun GeneratedPreview(
     name: String,
     color: Long,
     modifier: Modifier = Modifier,
+    showName: Boolean = true,
 ) {
     Box(modifier = modifier.fillMaxSize().background(Color(color))) {
         Box(
@@ -189,21 +188,17 @@ fun GeneratedPreview(
                         ),
                     ),
         )
-        Icon(
-            imageVector = credit_card_heart,
-            contentDescription = null,
-            tint = Color.White.copy(alpha = 0.35f),
-            modifier = Modifier.align(Alignment.TopEnd).padding(12.dp).size(28.dp),
-        )
-        Text(
-            text = name,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = Color.White,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.align(Alignment.Center).padding(horizontal = 16.dp),
-        )
+        if (showName) {
+            Text(
+                text = name,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 16.dp),
+            )
+        }
     }
 }
 

@@ -22,12 +22,14 @@ object BarcodeGenerator {
     ): ImageBitmap {
         val width = sizePx.coerceAtLeast(32)
         val height = if (format.is2D) width else (width * 0.36f).toInt().coerceAtLeast(24)
+        // AztecWriter parses ERROR_CORRECTION as an integer percent; the QR enum
+        // value makes it throw, so the hint is QR-only.
         val hints =
-            mapOf<EncodeHintType, Any>(
-                EncodeHintType.MARGIN to 1,
-                EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
-                EncodeHintType.CHARACTER_SET to "UTF-8",
-            )
+            buildMap {
+                put(EncodeHintType.MARGIN, 1)
+                put(EncodeHintType.CHARACTER_SET, "UTF-8")
+                if (format == BarcodeFormat.QR_CODE) put(EncodeHintType.ERROR_CORRECTION, ErrorCorrectionLevel.M)
+            }
         val matrix = writer.encode(content, format.zxing, width, height, hints)
         val w = matrix.width
         val h = matrix.height

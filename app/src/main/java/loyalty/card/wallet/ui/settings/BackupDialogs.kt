@@ -88,6 +88,7 @@ fun ExportDialog(
                                         settings.shortcutTarget,
                                         settings.gridColumns,
                                         settings.displayMode,
+                                        settings.showCardNames,
                                     ),
                                 data = container.wallet.awaitLoaded(),
                                 photoFiles = container.wallet.photos,

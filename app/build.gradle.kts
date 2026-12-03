@@ -168,6 +168,10 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.exifinterface)
 
+    // Transitive navigationevent 1.0/1.1 crash when a predictive back gesture
+    // dismisses a popup mid-gesture; 1.2.0 ignores the stale progress event.
+    implementation(libs.androidx.navigationevent)
+
     val composeBom = platform(libs.compose.bom)
     implementation(composeBom)
     implementation(libs.compose.foundation)

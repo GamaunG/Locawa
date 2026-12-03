@@ -6,6 +6,10 @@ import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.drawable.Icon
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
+import java.io.File
 
 /** Pinned home-screen shortcuts that open a card directly. */
 class CardShortcuts(
@@ -20,18 +24,27 @@ class CardShortcuts(
             .putExtra(EXTRA_CARD_ID, cardId)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
 
-    /** Returns false when the launcher does not support pinned shortcuts or the request was declined synchronously. */
+    /**
+     * Returns false when the launcher does not support pinned shortcuts or the request was declined synchronously.
+     * [iconFile] is used as the shortcut icon; falls back to the app icon.
+     */
     fun requestPin(
         cardId: Long,
         label: String,
+        iconFile: File? = null,
     ): Boolean {
         if (!manager.isRequestPinShortcutSupported) return false
+        val icon =
+            iconFile
+                ?.takeIf { it.exists() }
+                ?.let { runCatching { Icon.createWithFilePath(it.absolutePath) }.getOrNull() }
+                ?: Icon.createWithResource(context, R.mipmap.ic_launcher)
         val info =
             ShortcutInfo
                 .Builder(context, "card-$cardId")
                 .setShortLabel(label)
                 .setLongLabel(label)
-                .setIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
+                .setIcon(icon)
                 .setIntent(intentFor(cardId))
                 .build()
         return manager.requestPinShortcut(info, null)
@@ -66,6 +79,16 @@ class AppContainer(
     val settings =
         loyalty.card.wallet.data
             .SettingsStore(app)
+
+    /** Hot settings stream: collected once at process start so screens never render defaults. */
+    val settingsState: StateFlow<loyalty.card.wallet.data.AppSettings> =
+        settings.flow
+            .stateIn(
+                applicationScope,
+                SharingStarted.Eagerly,
+                loyalty.card.wallet.data
+                    .AppSettings(),
+            )
     val shortcuts = CardShortcuts(app)
 
     /** Card id requested by a shortcut while the navigation graph was not ready. */
