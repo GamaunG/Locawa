@@ -3,7 +3,6 @@ package loyalty.card.wallet.ui.home
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -142,7 +141,7 @@ private fun FolderCollage(
     fallbackColor: Long,
 ) {
     val shown = covers.take(4).ifEmpty { listOf(null) }
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize()) {
         val columns = if (shown.size == 1) 1 else 2
         val rows = if (shown.size <= 2) 1 else 2
         Column(modifier = Modifier.fillMaxSize()) {

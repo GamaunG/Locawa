@@ -1,19 +1,24 @@
 package loyalty.card.wallet.ui.card
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,9 +27,11 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,9 +49,12 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -61,6 +71,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -72,8 +83,11 @@ import loyalty.card.wallet.AppContainer
 import loyalty.card.wallet.R
 import loyalty.card.wallet.barcode.BarcodeFormat
 import loyalty.card.wallet.barcode.BarcodeGenerator
+import loyalty.card.wallet.data.CARD_RATIO
+import loyalty.card.wallet.data.Card
 import loyalty.card.wallet.data.Code
 import loyalty.card.wallet.data.Photo
+import loyalty.card.wallet.data.PhotoFiles
 import loyalty.card.wallet.ui.components.AppDialog
 import loyalty.card.wallet.ui.components.AppDropdownMenu
 import loyalty.card.wallet.ui.components.AppDropdownMenuItem
@@ -140,10 +154,12 @@ fun CardScreen(
     val pagerState = rememberPagerState(pageCount = { codes.size })
     val currentIndex = pagerState.currentPage.coerceIn(0, (codes.size - 1).coerceAtLeast(0))
     val currentCode = codes.getOrNull(currentIndex)
+    val singleCode = codes.singleOrNull()
 
     var editingTitle by remember(cardId) { mutableStateOf(false) }
     // Title edits stay in a draft; the wallet is written only when editing is confirmed.
     var titleDraft by remember(cardId) { mutableStateOf("") }
+    val titleFocusRequester = remember { FocusRequester() }
     var menuOpen by remember { mutableStateOf(false) }
     var confirmDeleteCard by remember { mutableStateOf(false) }
     var editingCode by remember { mutableStateOf<Code?>(null) }
@@ -151,7 +167,6 @@ fun CardScreen(
     var photoMenu by remember { mutableStateOf<Photo?>(null) }
     var confirmDeletePhoto by remember { mutableStateOf<Photo?>(null) }
     var showGenerate by remember { mutableStateOf(false) }
-    var codeMenuOpen by remember { mutableStateOf(false) }
     var codeMenuFor by remember { mutableStateOf<Code?>(null) }
     var showCardColor by remember { mutableStateOf(false) }
     var closing by remember(cardId) { mutableStateOf(false) }
@@ -172,6 +187,10 @@ fun CardScreen(
         editingTitle = false
         val target = card ?: return
         if (titleDraft != target.name) container.applicationScope.launch { container.wallet.renameCard(target.id, titleDraft) }
+    }
+
+    LaunchedEffect(editingTitle) {
+        if (editingTitle) titleFocusRequester.requestFocus()
     }
 
     BackHandler(enabled = editingTitle) { editingTitle = false }
@@ -199,6 +218,16 @@ fun CardScreen(
         if (pagerState.currentPage >= codes.size && codes.isNotEmpty()) pagerState.scrollToPage(codes.size - 1)
     }
 
+    // Keep the active code thumbnail visible in the horizontal strip when swiping the pager.
+    LaunchedEffect(currentIndex, codes.size, codeDd.isActive) {
+        if (codeDd.isActive || codes.size <= 1 || currentIndex !in codes.indices) return@LaunchedEffect
+        val visible = codeRowState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == currentIndex }
+        val viewportEnd = codeRowState.layoutInfo.viewportEndOffset
+        if (visible == null || visible.offset < 0 || visible.offset + visible.size > viewportEnd) {
+            codeRowState.animateScrollToItem(currentIndex)
+        }
+    }
+
     LaunchedEffect(codeDd.isActive, codes.size) {
         if (!codeDd.isActive) {
             codeDd.slotRects.keys.removeAll { it >= codes.size }
@@ -214,6 +243,7 @@ fun CardScreen(
 
     fun evaluateCodeTarget() {
         val draggedId = codeDd.draggingId ?: return
+        if (!codeDd.hasMoved) return
         val curPreview = codePreviewIndex ?: codes.indexOfFirst { it.id == draggedId }.takeIf { it >= 0 } ?: return
         val hitSlot = codeDd.slotAt(codeDd.dragCenter, curPreview) ?: return
         if (hitSlot in displayedCodes.indices && hitSlot != curPreview) {
@@ -223,6 +253,7 @@ fun CardScreen(
 
     fun evaluatePhotoTarget() {
         val draggedId = photoDd.draggingId ?: return
+        if (!photoDd.hasMoved) return
         val curPreview = photoPreviewIndex ?: photos.indexOfFirst { it.id == draggedId }.takeIf { it >= 0 } ?: return
         val hitSlot = photoDd.slotAt(photoDd.dragCenter, curPreview) ?: return
         if (hitSlot in displayedPhotos.indices && hitSlot != curPreview) {
@@ -230,11 +261,15 @@ fun CardScreen(
         }
     }
 
-    LaunchedEffect(codeDd.draggingId, codeDd.dragCenter, codeDd.slotRects.size) {
-        if (codeDd.draggingId != null) evaluateCodeTarget()
+    LaunchedEffect(codeDd.draggingId) {
+        if (codeDd.draggingId == null) return@LaunchedEffect
+        snapshotFlow { Triple(codeDd.dragCenter, codeDd.hasMoved, codeDd.slotRects.size) }
+            .collect { evaluateCodeTarget() }
     }
-    LaunchedEffect(photoDd.draggingId, photoDd.dragCenter, photoDd.slotRects.size) {
-        if (photoDd.draggingId != null) evaluatePhotoTarget()
+    LaunchedEffect(photoDd.draggingId) {
+        if (photoDd.draggingId == null) return@LaunchedEffect
+        snapshotFlow { Triple(photoDd.dragCenter, photoDd.hasMoved, photoDd.slotRects.size) }
+            .collect { evaluatePhotoTarget() }
     }
 
     HorizontalAutoScroll(codeDd, codeRowBounds, codeRowState, density, ::evaluateCodeTarget)
@@ -251,6 +286,10 @@ fun CardScreen(
             container.wallet.state.value
                 ?.codesOf(cardId)
                 .orEmpty()
+        if (!result.moved) {
+            codeMenuFor = current.firstOrNull { it.id == result.draggedId }
+            return
+        }
         val order = moveToIndex(current, result.draggedId, dropSlot) { it.id }.map { it.id }
         if (order != current.map { it.id }) {
             pendingCodeOrder = order
@@ -267,6 +306,7 @@ fun CardScreen(
     fun handlePhotoDrop(result: DragResult<Long>) {
         val dropSlot = photoPreviewIndex
         photoPreviewIndex = null
+        if (!result.moved) return
         val current =
             container.wallet.state.value
                 ?.photosOf(cardId)
@@ -281,6 +321,15 @@ fun CardScreen(
                     if (pendingPhotoOrder == order) pendingPhotoOrder = null
                 }
             }
+        }
+    }
+
+    fun makeCodeMain(code: Code) {
+        container.applicationScope.launch {
+            container.wallet.reorderCodes(
+                cardId,
+                listOf(code.id) + codes.filter { it.id != code.id }.map { it.id },
+            )
         }
     }
 
@@ -308,20 +357,36 @@ fun CardScreen(
                                 onValueChange = { titleDraft = it },
                                 onDone = { commitTitle() },
                                 placeholder = stringResource(R.string.card_name_hint),
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).focusRequester(titleFocusRequester),
                             )
                             IconButton(
                                 onClick = { commitTitle() },
                             ) { Icon(check, contentDescription = stringResource(R.string.done)) }
                         }
                     } else {
-                        Text(
-                            text = card?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.card_title),
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.clickable { startTitleEdit() },
-                        )
+                        Row(
+                            modifier =
+                                Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { startTitleEdit() }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = card?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.card_title),
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Icon(
+                                imageVector = loyalty.card.wallet.ui.icons.edit,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
                 },
                 actions = {
@@ -344,6 +409,25 @@ fun CardScreen(
                                 }
                             },
                         )
+                        // When there is only one code the thumbnail strip is hidden, so expose its actions here as well.
+                        if (singleCode != null) {
+                            AppDropdownMenuItem(
+                                text = stringResource(R.string.code_edit),
+                                leadingIcon = loyalty.card.wallet.ui.icons.edit,
+                                onClick = {
+                                    menuOpen = false
+                                    editingCode = singleCode
+                                },
+                            )
+                            AppDropdownMenuItem(
+                                text = stringResource(R.string.code_delete),
+                                leadingIcon = loyalty.card.wallet.ui.icons.delete,
+                                onClick = {
+                                    menuOpen = false
+                                    confirmDeleteCode = singleCode
+                                },
+                            )
+                        }
                         AppDropdownMenuItem(
                             text = stringResource(R.string.card_delete),
                             leadingIcon = loyalty.card.wallet.ui.icons.delete,
@@ -366,7 +450,7 @@ fun CardScreen(
             LaunchedEffect(Unit) { closeOnce() }
             return@Scaffold
         }
-        Box(
+        BoxWithConstraints(
             modifier =
                 Modifier
                     .fillMaxSize()
@@ -374,275 +458,210 @@ fun CardScreen(
                     .dragDropRoot(codeDd)
                     .dragDropRoot(photoDd),
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    if (currentCode == null) {
+            val screenWidth = maxWidth
+            val screenHeight = maxHeight
+            val useWideLayout = screenWidth > screenHeight && screenWidth >= 520.dp
+            val rightPaneWidth = if (useWideLayout) screenWidth * (1f / 2.15f) else screenWidth
+            val maxPhotoByHeight =
+                (screenHeight * (if (useWideLayout) 0.30f else 0.22f) * CARD_RATIO).coerceAtLeast(108.dp)
+            val photoTileWidth =
+                minOf(
+                    ((rightPaneWidth - 40.dp) / 2f).coerceIn(if (useWideLayout) 132.dp else 152.dp, 200.dp),
+                    maxPhotoByHeight,
+                )
+            val codeTileWidth = ((rightPaneWidth - 48.dp) / 3f).coerceIn(if (useWideLayout) 104.dp else 116.dp, 140.dp)
+            val showStrip = codes.size > 1
+
+            if (useWideLayout) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    // Left pane: full-height main code card so landscape screens keep it large and readable.
+                    BoxWithConstraints(
+                        modifier = Modifier.weight(1.15f).fillMaxHeight(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val availWidth = maxWidth
+                        val availHeight = maxHeight
+                        if (currentCode == null) {
+                            EmptyCodesPlaceholder()
+                        } else {
+                            CodePagerCard(
+                                codes = codes,
+                                pagerState = pagerState,
+                                currentIndex = currentIndex,
+                                availableWidth = availWidth,
+                                maxCardHeight = (availHeight - 16.dp).coerceAtLeast(100.dp),
+                                onOpenCode = onShow,
+                                onMakeMain = ::makeCodeMain,
+                                onEditCode = { editingCode = it },
+                                onDeleteCode = { confirmDeleteCode = it },
+                            )
+                        }
+                    }
+
+                    // Right pane: photos and optional code switcher, vertically centered above the FAB lane.
+                    BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        val paneHeight = maxHeight
                         Column(
-                            modifier = Modifier.align(Alignment.Center).padding(32.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState())
+                                    .heightIn(min = paneHeight)
+                                    .padding(top = 4.dp, bottom = 76.dp),
+                            verticalArrangement = Arrangement.Center,
                         ) {
-                            Icon(
-                                qr_code_2,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(56.dp),
+                            PhotosSection(
+                                card = card,
+                                photos = photos,
+                                displayedPhotos = displayedPhotos,
+                                photoFiles = container.wallet.photos,
+                                photoTileWidth = photoTileWidth,
+                                photoRowState = photoRowState,
+                                photoDd = photoDd,
+                                photoMenu = photoMenu,
+                                showCardColor = showCardColor,
+                                onPhotoMenuChange = { photoMenu = it },
+                                onShowCardColor = { showCardColor = true },
+                                onPhotoBounds = { photoRowBounds = it },
+                                onPhotoDragStart = { photo ->
+                                    photoPreviewIndex = photos.indexOfFirst { it.id == photo.id }.takeIf { it >= 0 }
+                                    hapticTick()
+                                },
+                                onPhotoDrop = ::handlePhotoDrop,
+                                onPhotoCancel = { photoPreviewIndex = null },
+                                onMakeCover = { photo ->
+                                    container.applicationScope.launch {
+                                        container.wallet.reorderPhotos(
+                                            cardId,
+                                            listOf(photo.id) + photos.filter { it.id != photo.id }.map { it.id },
+                                        )
+                                    }
+                                },
+                                onEditPhoto = onEditPhoto,
+                                onDeletePhoto = { confirmDeletePhoto = it },
                             )
-                            Spacer(Modifier.height(12.dp))
-                            Text(
-                                stringResource(R.string.card_no_codes),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                stringResource(R.string.card_no_codes_hint),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                    } else {
-                        HorizontalPager(
-                            state = pagerState,
-                            modifier = Modifier.fillMaxSize(),
-                            beyondViewportPageCount = 1,
-                        ) { page ->
-                            codes.getOrNull(page)?.let { code ->
-                                CodeBlock(
-                                    code = code,
-                                    selected = page == currentIndex,
-                                    onOpen = { onShow(page) },
+                            if (showStrip && currentCode != null) {
+                                Spacer(Modifier.height(8.dp))
+                                CodeStripSection(
+                                    codes = codes,
+                                    displayedCodes = displayedCodes,
+                                    currentCode = currentCode,
+                                    codeTileWidth = codeTileWidth,
+                                    codeRowState = codeRowState,
+                                    codeDd = codeDd,
+                                    codeMenuFor = codeMenuFor,
+                                    onCodeMenuChange = { codeMenuFor = it },
+                                    onSelectCode = { page -> scope.launch { pagerState.animateScrollToPage(page) } },
+                                    onCodeBounds = { codeRowBounds = it },
+                                    onCodeDragStart = { code ->
+                                        codePreviewIndex = codes.indexOfFirst { it.id == code.id }.takeIf { it >= 0 }
+                                        hapticTick()
+                                    },
+                                    onCodeDrop = ::handleCodeDrop,
+                                    onCodeCancel = { codePreviewIndex = null },
+                                    onMakeMain = ::makeCodeMain,
+                                    onEditCode = { editingCode = it },
+                                    onDeleteCode = { confirmDeleteCode = it },
                                 )
-                            }
-                        }
-                        Box(modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)) {
-                            TooltipIconButton(onClick = { codeMenuOpen = true }, tooltip = stringResource(R.string.tooltip_more)) {
-                                Icon(
-                                    more_vert,
-                                    contentDescription = stringResource(R.string.tooltip_more),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            AppDropdownMenu(
-                                expanded = codeMenuOpen,
-                                onDismissRequest = { codeMenuOpen = false },
-                            ) {
-                                currentCode.let { code ->
-                                    CodeMenuItems(
-                                        code = code,
-                                        isFirst = codes.firstOrNull()?.id == code.id,
-                                        onMakeMain = {
-                                            codeMenuOpen = false
-                                            container.applicationScope.launch {
-                                                container.wallet.reorderCodes(
-                                                    cardId,
-                                                    listOf(code.id) + codes.filter { it.id != code.id }.map { it.id },
-                                                )
-                                            }
-                                        },
-                                        onEdit = {
-                                            codeMenuOpen = false
-                                            editingCode = code
-                                        },
-                                        onDelete = {
-                                            codeMenuOpen = false
-                                            confirmDeleteCode = code
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                        if (codes.size > 1) {
-                            Row(
-                                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                repeat(codes.size) { i ->
-                                    Box(
-                                        modifier =
-                                            Modifier
-                                                .size(if (i == currentIndex) 8.dp else 6.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    if (i == currentIndex) {
-                                                        MaterialTheme.colorScheme.primary
-                                                    } else {
-                                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                                                    },
-                                                ),
-                                    )
-                                }
                             }
                         }
                     }
                 }
+            } else {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Photos stay at the top so the bottom-right FAB never overlaps them on narrow screens.
+                    PhotosSection(
+                        card = card,
+                        photos = photos,
+                        displayedPhotos = displayedPhotos,
+                        photoFiles = container.wallet.photos,
+                        photoTileWidth = photoTileWidth,
+                        photoRowState = photoRowState,
+                        photoDd = photoDd,
+                        photoMenu = photoMenu,
+                        showCardColor = showCardColor,
+                        onPhotoMenuChange = { photoMenu = it },
+                        onShowCardColor = { showCardColor = true },
+                        onPhotoBounds = { photoRowBounds = it },
+                        onPhotoDragStart = { photo ->
+                            photoPreviewIndex = photos.indexOfFirst { it.id == photo.id }.takeIf { it >= 0 }
+                            hapticTick()
+                        },
+                        onPhotoDrop = ::handlePhotoDrop,
+                        onPhotoCancel = { photoPreviewIndex = null },
+                        onMakeCover = { photo ->
+                            container.applicationScope.launch {
+                                container.wallet.reorderPhotos(
+                                    cardId,
+                                    listOf(photo.id) + photos.filter { it.id != photo.id }.map { it.id },
+                                )
+                            }
+                        },
+                        onEditPhoto = onEditPhoto,
+                        onDeletePhoto = { confirmDeletePhoto = it },
+                    )
 
-                // Code thumbnails: tap opens menu, long press reorders live.
-                if (codes.isNotEmpty()) {
-                    LazyRow(
-                        state = codeRowState,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .height(68.dp)
-                                .onGloballyPositioned { codeRowBounds = it.boundsInWindow() },
+                    BoxWithConstraints(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
                     ) {
-                        itemsIndexed(displayedCodes, key = { _, code -> code.id }) { i, code ->
-                            Box(modifier = Modifier.animateItem()) {
-                                MiniTile(
-                                    selected = code.id == currentCode?.id,
-                                    onClick = { codeMenuFor = code },
-                                    modifier =
-                                        Modifier
-                                            .width(104.dp)
-                                            .dragDropItem(
-                                                state = codeDd,
-                                                id = code.id,
-                                                slotIndex = i,
-                                                freezeSlotsWhileActive = true,
-                                                onDragStarted = {
+                        val availWidth = maxWidth
+                        val availHeight = maxHeight
+                        val fabClearance = if (availHeight > 320.dp) 76.dp else 0.dp
+                        Box(
+                            modifier = Modifier.fillMaxSize().padding(bottom = fabClearance),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (currentCode == null) {
+                                EmptyCodesPlaceholder()
+                            } else {
+                                // Always reserve the thumbnail strip height so CodePagerCard never shifts when switching between 1 and 2+ codes.
+                                val stripHeight = codeTileWidth / CARD_RATIO + 24.dp
+                                val maxCardHeight = (availHeight - fabClearance - stripHeight - 16.dp).coerceAtLeast(100.dp)
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    CodePagerCard(
+                                        codes = codes,
+                                        pagerState = pagerState,
+                                        currentIndex = currentIndex,
+                                        availableWidth = availWidth,
+                                        maxCardHeight = maxCardHeight,
+                                        onOpenCode = onShow,
+                                        onMakeMain = ::makeCodeMain,
+                                        onEditCode = { editingCode = it },
+                                        onDeleteCode = { confirmDeleteCode = it },
+                                    )
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth().height(stripHeight),
+                                        contentAlignment = Alignment.BottomStart,
+                                    ) {
+                                        if (showStrip) {
+                                            CodeStripSection(
+                                                codes = codes,
+                                                displayedCodes = displayedCodes,
+                                                currentCode = currentCode,
+                                                codeTileWidth = codeTileWidth,
+                                                codeRowState = codeRowState,
+                                                codeDd = codeDd,
+                                                codeMenuFor = codeMenuFor,
+                                                onCodeMenuChange = { codeMenuFor = it },
+                                                onSelectCode = { page -> scope.launch { pagerState.animateScrollToPage(page) } },
+                                                onCodeBounds = { codeRowBounds = it },
+                                                onCodeDragStart = { code ->
                                                     codePreviewIndex = codes.indexOfFirst { it.id == code.id }.takeIf { it >= 0 }
                                                     hapticTick()
                                                 },
-                                                onDrop = ::handleCodeDrop,
-                                                onCancel = { codePreviewIndex = null },
-                                            ).graphicsLayer { alpha = if (codeDd.draggingId == code.id) 0.3f else 1f },
-                                ) {
-                                    CodeThumbnail(code)
-                                }
-                                AppDropdownMenu(expanded = codeMenuFor == code, onDismissRequest = { codeMenuFor = null }) {
-                                    CodeMenuItems(
-                                        code = code,
-                                        isFirst = i == 0,
-                                        onMakeMain = {
-                                            codeMenuFor = null
-                                            container.applicationScope.launch {
-                                                container.wallet.reorderCodes(
-                                                    cardId,
-                                                    listOf(code.id) + codes.filter { it.id != code.id }.map { it.id },
-                                                )
-                                            }
-                                        },
-                                        onEdit = {
-                                            codeMenuFor = null
-                                            editingCode = code
-                                        },
-                                        onDelete = {
-                                            codeMenuFor = null
-                                            confirmDeleteCode = code
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Photos: cover first; tap opens the context menu, long press reorders live.
-                if (photos.isNotEmpty()) {
-                    Text(
-                        text = stringResource(R.string.card_photos),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 20.dp, top = 4.dp),
-                    )
-                    LazyRow(
-                        state = photoRowState,
-                        contentPadding = PaddingValues(start = 16.dp, end = 88.dp, top = 6.dp, bottom = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .onGloballyPositioned { photoRowBounds = it.boundsInWindow() },
-                    ) {
-                        itemsIndexed(displayedPhotos, key = { _, photo -> photo.id }) { i, photo ->
-                            Box(modifier = Modifier.animateItem()) {
-                                MiniTile(
-                                    selected = photoMenu == photo,
-                                    onClick = { photoMenu = photo },
-                                    modifier =
-                                        Modifier
-                                            .width(152.dp)
-                                            .dragDropItem(
-                                                state = photoDd,
-                                                id = photo.id,
-                                                slotIndex = i,
-                                                freezeSlotsWhileActive = true,
-                                                onDragStarted = {
-                                                    photoPreviewIndex = photos.indexOfFirst { it.id == photo.id }.takeIf { it >= 0 }
-                                                    hapticTick()
-                                                },
-                                                onDrop = ::handlePhotoDrop,
-                                                onCancel = { photoPreviewIndex = null },
-                                            ).graphicsLayer { alpha = if (photoDd.draggingId == photo.id) 0.3f else 1f },
-                                ) {
-                                    AsyncImage(
-                                        model = container.wallet.photos.file(photo.file),
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                }
-                                AppDropdownMenu(expanded = photoMenu == photo, onDismissRequest = { photoMenu = null }) {
-                                    if (i > 0) {
-                                        AppDropdownMenuItem(
-                                            text = stringResource(R.string.photo_make_cover),
-                                            leadingIcon = loyalty.card.wallet.ui.icons.flip_to_front,
-                                            onClick = {
-                                                photoMenu = null
-                                                container.applicationScope.launch {
-                                                    container.wallet.reorderPhotos(
-                                                        cardId,
-                                                        listOf(photo.id) + photos.filter { it.id != photo.id }.map { it.id },
-                                                    )
-                                                }
-                                            },
-                                        )
+                                                onCodeDrop = ::handleCodeDrop,
+                                                onCodeCancel = { codePreviewIndex = null },
+                                                onMakeMain = ::makeCodeMain,
+                                                onEditCode = { editingCode = it },
+                                                onDeleteCode = { confirmDeleteCode = it },
+                                            )
+                                        }
                                     }
-                                    AppDropdownMenuItem(
-                                        text = stringResource(R.string.photo_edit),
-                                        leadingIcon = loyalty.card.wallet.ui.icons.edit,
-                                        onClick = {
-                                            photoMenu = null
-                                            onEditPhoto(photo.id)
-                                        },
-                                    )
-                                    AppDropdownMenuItem(
-                                        text = stringResource(R.string.photo_delete),
-                                        leadingIcon = loyalty.card.wallet.ui.icons.delete,
-                                        onClick = {
-                                            photoMenu = null
-                                            confirmDeletePhoto = photo
-                                        },
-                                    )
                                 }
                             }
-                        }
-                    }
-                }
-
-                // Card face for photo-less cards: the generated preview shown on
-                // the main screen; tap to recolor it.
-                if (photos.isEmpty() && card != null) {
-                    Text(
-                        text = stringResource(R.string.card_view),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 20.dp, top = 4.dp),
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 88.dp, top = 6.dp, bottom = 12.dp),
-                    ) {
-                        MiniTile(
-                            selected = showCardColor,
-                            onClick = { showCardColor = true },
-                            modifier = Modifier.width(152.dp),
-                        ) {
-                            GeneratedPreview(card.name, card.color)
                         }
                     }
                 }
@@ -788,6 +807,232 @@ fun CardScreen(
     }
 }
 
+@Composable
+private fun PhotosSection(
+    card: Card?,
+    photos: List<Photo>,
+    displayedPhotos: List<Photo>,
+    photoFiles: PhotoFiles,
+    photoTileWidth: Dp,
+    photoRowState: LazyListState,
+    photoDd: DragDropState<Long>,
+    photoMenu: Photo?,
+    showCardColor: Boolean,
+    onPhotoMenuChange: (Photo?) -> Unit,
+    onShowCardColor: () -> Unit,
+    onPhotoBounds: (Rect) -> Unit,
+    onPhotoDragStart: (Photo) -> Unit,
+    onPhotoDrop: (DragResult<Long>) -> Unit,
+    onPhotoCancel: () -> Unit,
+    onMakeCover: (Photo) -> Unit,
+    onEditPhoto: (Long) -> Unit,
+    onDeletePhoto: (Photo) -> Unit,
+) {
+    if (photos.isNotEmpty()) {
+        Text(
+            text = stringResource(R.string.card_photos),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 20.dp, top = 4.dp),
+        )
+        LazyRow(
+            state = photoRowState,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned { onPhotoBounds(it.boundsInWindow()) },
+        ) {
+            itemsIndexed(displayedPhotos, key = { _, photo -> photo.id }) { i, photo ->
+                Box(modifier = Modifier.animateItem()) {
+                    MiniTile(
+                        selected = photoMenu == photo,
+                        onClick = { onPhotoMenuChange(photo) },
+                        modifier =
+                            Modifier
+                                .width(photoTileWidth)
+                                .dragDropItem(
+                                    state = photoDd,
+                                    id = photo.id,
+                                    slotIndex = i,
+                                    freezeSlotsWhileActive = true,
+                                    onDragStarted = { onPhotoDragStart(photo) },
+                                    onDrop = onPhotoDrop,
+                                    onCancel = onPhotoCancel,
+                                ).graphicsLayer { alpha = if (photoDd.draggingId == photo.id) 0.3f else 1f },
+                    ) {
+                        AsyncImage(
+                            model = photoFiles.file(photo.file),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    AppDropdownMenu(expanded = photoMenu == photo, onDismissRequest = { onPhotoMenuChange(null) }) {
+                        if (i > 0) {
+                            AppDropdownMenuItem(
+                                text = stringResource(R.string.photo_make_cover),
+                                leadingIcon = loyalty.card.wallet.ui.icons.flip_to_front,
+                                onClick = {
+                                    onPhotoMenuChange(null)
+                                    onMakeCover(photo)
+                                },
+                            )
+                        }
+                        AppDropdownMenuItem(
+                            text = stringResource(R.string.photo_edit),
+                            leadingIcon = loyalty.card.wallet.ui.icons.edit,
+                            onClick = {
+                                onPhotoMenuChange(null)
+                                onEditPhoto(photo.id)
+                            },
+                        )
+                        AppDropdownMenuItem(
+                            text = stringResource(R.string.photo_delete),
+                            leadingIcon = loyalty.card.wallet.ui.icons.delete,
+                            onClick = {
+                                onPhotoMenuChange(null)
+                                onDeletePhoto(photo)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    } else if (card != null) {
+        // Card face for photo-less cards: the generated preview shown on
+        // the main screen; tap to recolor it.
+        Text(
+            text = stringResource(R.string.card_view),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 20.dp, top = 4.dp),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+        ) {
+            MiniTile(
+                selected = showCardColor,
+                onClick = onShowCardColor,
+                modifier = Modifier.width(photoTileWidth),
+            ) {
+                GeneratedPreview(card.name, card.color)
+            }
+        }
+    }
+}
+
+/** Code thumbnails: tap activates or opens menu if already active; long press without moving opens menu, dragging reorders live. */
+@Composable
+private fun CodeStripSection(
+    codes: List<Code>,
+    displayedCodes: List<Code>,
+    currentCode: Code,
+    codeTileWidth: Dp,
+    codeRowState: LazyListState,
+    codeDd: DragDropState<Long>,
+    codeMenuFor: Code?,
+    onCodeMenuChange: (Code?) -> Unit,
+    onSelectCode: (Int) -> Unit,
+    onCodeBounds: (Rect) -> Unit,
+    onCodeDragStart: (Code) -> Unit,
+    onCodeDrop: (DragResult<Long>) -> Unit,
+    onCodeCancel: () -> Unit,
+    onMakeMain: (Code) -> Unit,
+    onEditCode: (Code) -> Unit,
+    onDeleteCode: (Code) -> Unit,
+) {
+    LazyRow(
+        state = codeRowState,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .onGloballyPositioned { onCodeBounds(it.boundsInWindow()) },
+    ) {
+        itemsIndexed(displayedCodes, key = { _, code -> code.id }) { i, code ->
+            val isActive = code.id == currentCode.id
+            Box(modifier = Modifier.animateItem()) {
+                MiniTile(
+                    selected = isActive || codeMenuFor == code,
+                    onClick = {
+                        if (isActive) {
+                            onCodeMenuChange(code)
+                        } else {
+                            val targetPage = codes.indexOfFirst { it.id == code.id }
+                            if (targetPage >= 0) onSelectCode(targetPage)
+                        }
+                    },
+                    modifier =
+                        Modifier
+                            .width(codeTileWidth)
+                            .dragDropItem(
+                                state = codeDd,
+                                id = code.id,
+                                slotIndex = i,
+                                freezeSlotsWhileActive = true,
+                                onDragStarted = { onCodeDragStart(code) },
+                                onDrop = onCodeDrop,
+                                onCancel = onCodeCancel,
+                            ).graphicsLayer { alpha = if (codeDd.draggingId == code.id) 0.3f else 1f },
+                ) {
+                    CodeThumbnail(code)
+                }
+                AppDropdownMenu(expanded = codeMenuFor == code, onDismissRequest = { onCodeMenuChange(null) }) {
+                    CodeMenuItems(
+                        code = code,
+                        isFirst = i == 0,
+                        onMakeMain = {
+                            onCodeMenuChange(null)
+                            onMakeMain(code)
+                        },
+                        onEdit = {
+                            onCodeMenuChange(null)
+                            onEditCode(code)
+                        },
+                        onDelete = {
+                            onCodeMenuChange(null)
+                            onDeleteCode(code)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyCodesPlaceholder() {
+    Column(
+        modifier = Modifier.padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            qr_code_2,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(56.dp),
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            stringResource(R.string.card_no_codes),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            stringResource(R.string.card_no_codes_hint),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
 /** Scrolls a horizontal row while a dragged item is near its edges. */
 @Composable
 private fun HorizontalAutoScroll(
@@ -802,7 +1047,7 @@ private fun HorizontalAutoScroll(
         val step = with(density) { 12.dp.toPx() }
         while (dd.isActive) {
             val b = bounds
-            if (b != null) {
+            if (b != null && dd.hasMoved) {
                 val x = dd.dragCenter.x
                 val delta =
                     when {
@@ -838,7 +1083,7 @@ private fun <T> moveToIndex(
     return base
 }
 
-/** Context actions of a single code, shared by the tile menu and the pager menu. */
+/** Context actions of a single code, shared by the card and tile menus. */
 @Composable
 private fun CodeMenuItems(
     code: Code,
@@ -866,49 +1111,111 @@ private fun CodeMenuItems(
     )
 }
 
-/** Main code presentation: barcode over its text, tap to open full screen. */
+/** Main code presentation: pager of card-proportioned barcodes. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun CodeBlock(
-    code: Code,
-    selected: Boolean,
-    onOpen: () -> Unit,
+private fun CodePagerCard(
+    codes: List<Code>,
+    pagerState: PagerState,
+    currentIndex: Int,
+    availableWidth: Dp,
+    maxCardHeight: Dp,
+    onOpenCode: (Int) -> Unit,
+    onMakeMain: (Code) -> Unit,
+    onEditCode: (Code) -> Unit,
+    onDeleteCode: (Code) -> Unit,
 ) {
-    val format = BarcodeFormat.fromName(code.format) ?: BarcodeFormat.QR_CODE
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .clickable(onClick = onOpen),
-    ) {
-        Column(
-            modifier = Modifier.fillMaxSize().padding(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    var cardMenuOpen by remember { mutableStateOf(false) }
+    val textStyle = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+    // Fixed one-line slot keeps the card height stable across codes of varying length.
+    val oneLineHeight = with(density) { textStyle.lineHeight.toDp() + 2.dp }
+    val chromeHeight = 24.dp + 10.dp + oneLineHeight
+    val maxBarcodeHeight = (maxCardHeight - chromeHeight).coerceAtLeast(48.dp)
+    val innerMaxWidth = (minOf(availableWidth - 32.dp, 480.dp) - 24.dp).coerceAtLeast(80.dp)
+    val whiteWidth = minOf(innerMaxWidth, maxBarcodeHeight * CARD_RATIO)
+    val whiteHeight = whiteWidth / CARD_RATIO
+
+    Box {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier =
+                Modifier
+                    .width(whiteWidth + 24.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .combinedClickable(
+                        onClick = { onOpenCode(currentIndex) },
+                        onLongClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            cardMenuOpen = true
+                        },
+                    ),
         ) {
-            Box(
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.White),
-                contentAlignment = Alignment.Center,
+            Column(
+                modifier = Modifier.padding(vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                CodeBitmap(code.content, format)
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxWidth(),
+                    beyondViewportPageCount = 1,
+                ) { page ->
+                    codes.getOrNull(page)?.let { code ->
+                        val format = BarcodeFormat.fromName(code.format) ?: BarcodeFormat.QR_CODE
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .size(width = whiteWidth, height = whiteHeight)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color.White),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CodeBitmap(code.content, format)
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Box(
+                                modifier = Modifier.fillMaxWidth().height(oneLineHeight),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = code.content,
+                                    style = textStyle,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
             }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = code.content,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+        }
+        codes.getOrNull(currentIndex)?.let { activeCode ->
+            AppDropdownMenu(expanded = cardMenuOpen, onDismissRequest = { cardMenuOpen = false }) {
+                CodeMenuItems(
+                    code = activeCode,
+                    isFirst = currentIndex == 0,
+                    onMakeMain = {
+                        cardMenuOpen = false
+                        onMakeMain(activeCode)
+                    },
+                    onEdit = {
+                        cardMenuOpen = false
+                        onEditCode(activeCode)
+                    },
+                    onDelete = {
+                        cardMenuOpen = false
+                        onDeleteCode(activeCode)
+                    },
+                )
+            }
         }
     }
 }
@@ -918,11 +1225,17 @@ private fun CodeBitmap(
     content: String,
     format: BarcodeFormat,
 ) {
-    val bitmap by produceState<ImageBitmap?>(initialValue = null, content, format) {
-        value = runCatching { BarcodeGenerator.renderAsync(content, format, 1024) }.getOrNull()
+    val bitmapState =
+        remember(content, format) {
+            mutableStateOf(BarcodeGenerator.cached(content, format, 1024))
+        }
+    LaunchedEffect(bitmapState) {
+        if (bitmapState.value == null) {
+            bitmapState.value = runCatching { BarcodeGenerator.renderAsync(content, format, 1024) }.getOrNull()
+        }
     }
     Box(modifier = Modifier.fillMaxSize().padding(10.dp), contentAlignment = Alignment.Center) {
-        bitmap?.let {
+        bitmapState.value?.let {
             Image(bitmap = it, contentDescription = content, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
         }
     }
@@ -931,11 +1244,17 @@ private fun CodeBitmap(
 @Composable
 private fun CodeThumbnail(code: Code) {
     val format = BarcodeFormat.fromName(code.format) ?: BarcodeFormat.QR_CODE
-    val bitmap by produceState<ImageBitmap?>(initialValue = null, code.content, format) {
-        value = runCatching { BarcodeGenerator.renderAsync(code.content, format, 200) }.getOrNull()
+    val bitmapState =
+        remember(code.content, format) {
+            mutableStateOf(BarcodeGenerator.cached(code.content, format, 200))
+        }
+    LaunchedEffect(bitmapState) {
+        if (bitmapState.value == null) {
+            bitmapState.value = runCatching { BarcodeGenerator.renderAsync(code.content, format, 200) }.getOrNull()
+        }
     }
     Box(modifier = Modifier.fillMaxSize().background(Color.White).padding(5.dp), contentAlignment = Alignment.Center) {
-        bitmap?.let {
+        bitmapState.value?.let {
             Image(
                 bitmap = it,
                 contentDescription = code.content,

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -26,7 +27,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -111,9 +114,29 @@ fun ShowScreen(
         }
     }
 
+    val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 480
     Box(modifier = Modifier.fillMaxSize().background(Color.White)) {
-        HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
-            codes.getOrNull(page)?.let { code -> CodePage(code.content, BarcodeFormat.fromName(code.format) ?: BarcodeFormat.QR_CODE) }
+        Column(modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                beyondViewportPageCount = 1,
+            ) { page ->
+                codes.getOrNull(page)?.let { code ->
+                    CodePage(code.content, BarcodeFormat.fromName(code.format) ?: BarcodeFormat.QR_CODE)
+                }
+            }
+            if (codes.size > 1) {
+                Text(
+                    text = "${pagerState.currentPage + 1} / ${codes.size}",
+                    color = Color.Black.copy(alpha = 0.5f),
+                    style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+                    modifier =
+                        Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .padding(top = if (compact) 2.dp else 4.dp, bottom = if (compact) 8.dp else 12.dp),
+                )
+            }
         }
         Text(
             text = card?.name.orEmpty(),
@@ -139,18 +162,6 @@ fun ShowScreen(
                 Icon(arrow_back, contentDescription = stringResource(R.string.back), tint = Color.Black)
             }
         }
-        if (codes.size > 1) {
-            Column(
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    text = "${pagerState.currentPage + 1} / ${codes.size}",
-                    color = Color.Black.copy(alpha = 0.5f),
-                    style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
-                )
-            }
-        }
     }
 }
 
@@ -160,11 +171,23 @@ private fun CodePage(
     format: BarcodeFormat,
 ) {
     val sizePx = rememberSizePx()
-    val bitmap by produceState<ImageBitmap?>(initialValue = null, content, format, sizePx) {
-        value = runCatching { BarcodeGenerator.renderAsync(content, format, sizePx) }.getOrNull()
+    val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 480
+    val bitmapState =
+        remember(content, format, sizePx) {
+            mutableStateOf(BarcodeGenerator.cached(content, format, sizePx))
+        }
+    LaunchedEffect(bitmapState) {
+        if (bitmapState.value == null) {
+            bitmapState.value = runCatching { BarcodeGenerator.renderAsync(content, format, sizePx) }.getOrNull()
+        }
     }
+    val bitmap = bitmapState.value
     Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .padding(top = if (compact) 8.dp else 52.dp, start = 24.dp, end = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -173,16 +196,16 @@ private fun CodePage(
                 Image(bitmap = it, contentDescription = content, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
             }
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(if (compact) 6.dp else 12.dp))
         Text(
             text = content,
             color = Color.Black,
             style = androidx.compose.material3.MaterialTheme.typography.bodyLarge,
             textAlign = TextAlign.Center,
-            maxLines = 3,
+            maxLines = if (compact) 2 else 3,
             overflow = TextOverflow.Ellipsis,
         )
-        Spacer(Modifier.height(32.dp))
+        Spacer(Modifier.height(if (compact) 8.dp else 20.dp))
     }
 }
 

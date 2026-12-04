@@ -18,6 +18,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -31,6 +32,7 @@ import kotlin.math.hypot
 @Stable
 class DragDropState<T : Any>(
     private val hysteresisPx: Float = 0f,
+    private val dragSlopPx: Float = 0f,
 ) {
     var draggingId by mutableStateOf<T?>(null)
         private set
@@ -40,11 +42,15 @@ class DragDropState<T : Any>(
         private set
     var draggedBounds by mutableStateOf<Rect?>(null)
         private set
+    var hasMoved by mutableStateOf(false)
+        private set
     var rootPositionInWindow by mutableStateOf(Offset.Zero)
     var appBarBounds by mutableStateOf<Rect?>(null)
         private set
     val itemBounds: MutableMap<T, Rect> = mutableStateMapOf()
     val slotRects: MutableMap<Int, Rect> = mutableStateMapOf()
+
+    private var dragStartCenter = Offset.Zero
 
     val isActive: Boolean get() = draggingId != null
     val overAppBar: Boolean get() = appBarBounds?.contains(dragCenter) == true
@@ -56,13 +62,18 @@ class DragDropState<T : Any>(
         val bounds = itemBounds[id] ?: return
         draggingId = id
         draggedBounds = bounds
+        dragStartCenter = fingerInWindow
         dragCenter = fingerInWindow
         grabOffset = fingerInWindow - bounds.topLeft
+        hasMoved = false
     }
 
     fun dragBy(delta: Offset) {
         if (draggingId == null) return
         dragCenter += delta
+        if (!hasMoved && movedBeyond(dragStartCenter, dragCenter, dragSlopPx)) {
+            hasMoved = true
+        }
     }
 
     fun slotAt(
@@ -106,7 +117,7 @@ class DragDropState<T : Any>(
 
     fun endDrag(): DragResult<T>? {
         val id = draggingId ?: return null
-        val result = DragResult(id, overAppBar)
+        val result = DragResult(id, overAppBar, hasMoved)
         clear()
         return result
     }
@@ -116,6 +127,7 @@ class DragDropState<T : Any>(
     private fun clear() {
         draggingId = null
         draggedBounds = null
+        hasMoved = false
     }
 
     private fun distanceSquared(
@@ -132,12 +144,15 @@ data class DragResult<T : Any>(
     val draggedId: T,
     /** True when the finger was released over the app bar (the "move out of folder" zone). */
     val overAppBar: Boolean,
+    /** False when the user released after a long press without dragging past touch slop. */
+    val moved: Boolean = true,
 )
 
 @Composable
 fun <T : Any> rememberDragDropState(): DragDropState<T> {
     val hysteresisPx = with(LocalDensity.current) { 8.dp.toPx() }
-    return remember(hysteresisPx) { DragDropState(hysteresisPx) }
+    val dragSlopPx = LocalViewConfiguration.current.touchSlop
+    return remember(hysteresisPx, dragSlopPx) { DragDropState(hysteresisPx, dragSlopPx) }
 }
 
 /** Marker for the overlay root; converts window coordinates to the overlay's local space. */

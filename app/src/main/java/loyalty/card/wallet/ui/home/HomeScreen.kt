@@ -42,6 +42,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -74,8 +75,8 @@ import loyalty.card.wallet.R
 import loyalty.card.wallet.data.Card
 import loyalty.card.wallet.data.DEFAULT_CARD_COLOR
 import loyalty.card.wallet.data.DisplayMode
+import loyalty.card.wallet.data.Photo
 import loyalty.card.wallet.data.PhotoFiles
-import loyalty.card.wallet.data.WalletData
 import loyalty.card.wallet.ui.components.AppDropdownMenu
 import loyalty.card.wallet.ui.components.AppDropdownMenuItem
 import loyalty.card.wallet.ui.components.AppSnackbarHost
@@ -147,6 +148,25 @@ fun HomeScreen(
             val rank = order.withIndex().associate { it.value to it.index }
             visible.sortedBy { rank[it.id] ?: Int.MAX_VALUE }
         }
+    // Pre-index covers and folder collages once per wallet change so drag/scroll frames avoid O(N) filtering and sorting.
+    val coversByCard =
+        remember(wallet) {
+            val w = wallet ?: return@remember emptyMap()
+            w.photos
+                .groupBy { it.cardId }
+                .mapValues { (_, list) -> list.minByOrNull { it.sortIndex } }
+        }
+    val folderMeta =
+        remember(wallet, coversByCard) {
+            val w = wallet ?: return@remember emptyMap()
+            w.cards
+                .filter { !it.isFolder && it.folderId != null }
+                .groupBy { it.folderId!! }
+                .mapValues { (_, list) ->
+                    val sorted = list.sortedBy { it.sortIndex }
+                    sorted.size to sorted.take(4).map { coversByCard[it.id] }
+                }
+        }
     val folder = if (folderId != null) wallet?.card(folderId) else null
     val lifecycleOwner = LocalLifecycleOwner.current
     // The folder was deleted or dissolved elsewhere (e.g. its last card was removed
@@ -176,7 +196,6 @@ fun HomeScreen(
     var previewIndex by remember { mutableStateOf<Int?>(null) }
     var folderTargetId by remember { mutableStateOf<Long?>(null) }
     var mergeArmed by remember { mutableStateOf(false) }
-    var hoverAnchor by remember { mutableStateOf<Offset?>(null) }
     var edgeHoverSlot by remember { mutableStateOf<Int?>(null) }
 
     val displayed =
@@ -272,31 +291,37 @@ fun HomeScreen(
         }
     }
 
-    LaunchedEffect(dd.draggingId, dd.dragCenter, dd.overAppBar, dd.slotRects.size) {
-        if (dd.draggingId != null) evaluateTarget()
+    LaunchedEffect(dd.draggingId) {
+        if (dd.draggingId == null) return@LaunchedEffect
+        snapshotFlow { Triple(dd.dragCenter, dd.overAppBar, dd.slotRects.size) }
+            .collect { evaluateTarget() }
     }
 
     // Folder merge: hovering steadily inside the target card's center arms merge mode; releasing creates the folder.
     val tolerancePx = with(density) { 14.dp.toPx() }
     LaunchedEffect(dd.draggingId, folderTargetId) {
-        hoverAnchor = dd.dragCenter
-    }
-    LaunchedEffect(dd.dragCenter) {
-        val anchor = hoverAnchor
-        if (anchor != null && movedBeyond(anchor, dd.dragCenter, tolerancePx)) hoverAnchor = dd.dragCenter
-    }
-    LaunchedEffect(dd.draggingId, folderTargetId, hoverAnchor) {
         val draggedId = dd.draggingId ?: return@LaunchedEffect
         val targetId = folderTargetId ?: return@LaunchedEffect
         val w = wallet ?: return@LaunchedEffect
         val d = w.card(draggedId) ?: return@LaunchedEffect
         val t = w.card(targetId) ?: return@LaunchedEffect
-        if (folderId != null || d.isFolder || t.isFolder || dd.overAppBar) return@LaunchedEffect
-        if (mergeArmed) return@LaunchedEffect
-        delay(FOLDER_HOVER_MS)
-        if (dd.draggingId == draggedId && folderTargetId == targetId && !dd.overAppBar) {
-            mergeArmed = true
-            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        if (folderId != null || d.isFolder || t.isFolder || dd.overAppBar || mergeArmed) return@LaunchedEffect
+        var anchor = dd.dragCenter
+        var lastMoveMs = System.currentTimeMillis()
+        while (dd.draggingId == draggedId && folderTargetId == targetId && !mergeArmed) {
+            if (!dd.overAppBar) {
+                if (movedBeyond(anchor, dd.dragCenter, tolerancePx)) {
+                    anchor = dd.dragCenter
+                    lastMoveMs = System.currentTimeMillis()
+                } else if (System.currentTimeMillis() - lastMoveMs >= FOLDER_HOVER_MS) {
+                    mergeArmed = true
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    break
+                }
+            } else {
+                lastMoveMs = System.currentTimeMillis()
+            }
+            delay(16)
         }
     }
 
@@ -329,7 +354,6 @@ fun HomeScreen(
                     val scrolled = state.scrollBy(delta)
                     if (scrolled != 0f) {
                         dd.shiftSlots(Offset(0f, -scrolled))
-                        hoverAnchor = hoverAnchor?.let { it + Offset(0f, -scrolled) }
                         evaluateTarget()
                     }
                 }
@@ -541,24 +565,27 @@ fun HomeScreen(
                             modifier = listModifier,
                             content = {
                                 itemsIndexed(displayed, key = { _, item -> item.id }) { index, item ->
+                                    val meta = if (item.isFolder) folderMeta[item.id] else null
                                     Box(modifier = Modifier.animateItem()) {
                                         TileItem(
-                                            item,
-                                            index,
-                                            null,
-                                            data,
-                                            container.wallet.photos,
-                                            dd,
-                                            folderTargetId == item.id && dd.draggingId != item.id,
-                                            settings.showCardNames,
-                                            onOpenCard,
-                                            onOpenFolder,
-                                            {
+                                            item = item,
+                                            slotIndex = index,
+                                            maxSlotHeightPx = null,
+                                            cover = if (item.isFolder) null else coversByCard[item.id],
+                                            folderCovers = meta?.second.orEmpty(),
+                                            folderCardCount = if (item.isFolder) meta?.first ?: 0 else null,
+                                            photoFiles = container.wallet.photos,
+                                            dd = dd,
+                                            highlighted = folderTargetId == item.id && dd.draggingId != item.id,
+                                            showCardNames = settings.showCardNames,
+                                            onOpenCard = onOpenCard,
+                                            onOpenFolder = onOpenFolder,
+                                            onDragStarted = {
                                                 previewIndex = items.indexOfFirst { it.id == item.id }.takeIf { it >= 0 }
                                                 hapticTick(haptics)
                                             },
-                                            ::handleDrop,
-                                            ::clearDragUiState,
+                                            onDrop = ::handleDrop,
+                                            onCancel = ::clearDragUiState,
                                         )
                                     }
                                 }
@@ -577,27 +604,30 @@ fun HomeScreen(
                             itemsIndexed(displayed, key = { _, item -> item.id }) { index, item ->
                                 val collapsed = stack && index < displayed.lastIndex
                                 val maxSlotHeightPx = if (collapsed) bandPx else null
+                                val meta = if (item.isFolder) folderMeta[item.id] else null
                                 Box(modifier = Modifier.animateItem()) {
                                     // Keep StackLayer in the tree across reorders so pointerInput is never disposed mid-drag.
                                     StackLayer(collapsed = collapsed) {
                                         Box(modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
                                             TileItem(
-                                                item,
-                                                index,
-                                                maxSlotHeightPx,
-                                                data,
-                                                container.wallet.photos,
-                                                dd,
-                                                folderTargetId == item.id && dd.draggingId != item.id,
-                                                settings.showCardNames,
-                                                onOpenCard,
-                                                onOpenFolder,
-                                                {
+                                                item = item,
+                                                slotIndex = index,
+                                                maxSlotHeightPx = maxSlotHeightPx,
+                                                cover = if (item.isFolder) null else coversByCard[item.id],
+                                                folderCovers = meta?.second.orEmpty(),
+                                                folderCardCount = if (item.isFolder) meta?.first ?: 0 else null,
+                                                photoFiles = container.wallet.photos,
+                                                dd = dd,
+                                                highlighted = folderTargetId == item.id && dd.draggingId != item.id,
+                                                showCardNames = settings.showCardNames,
+                                                onOpenCard = onOpenCard,
+                                                onOpenFolder = onOpenFolder,
+                                                onDragStarted = {
                                                     previewIndex = items.indexOfFirst { it.id == item.id }.takeIf { it >= 0 }
                                                     hapticTick(haptics)
                                                 },
-                                                ::handleDrop,
-                                                ::clearDragUiState,
+                                                onDrop = ::handleDrop,
+                                                onCancel = ::clearDragUiState,
                                             )
                                         }
                                     }
@@ -624,8 +654,8 @@ fun HomeScreen(
                 ) {
                     CardTile(
                         card = dragged,
-                        cover = data.coverOf(dragged.id),
-                        folderCovers = folderCovers(data, dragged),
+                        cover = coversByCard[dragged.id],
+                        folderCovers = folderMeta[dragged.id]?.second.orEmpty(),
                         photoFiles = container.wallet.photos,
                         showName = settings.showCardNames,
                         modifier = Modifier.fillMaxSize(),
@@ -707,17 +737,14 @@ internal fun moveToIndex(
     return base
 }
 
-private fun folderCovers(
-    wallet: WalletData,
-    folder: Card,
-): List<loyalty.card.wallet.data.Photo?> = wallet.cardsIn(folder.id).take(4).map { wallet.coverOf(it.id) }
-
 @Composable
 private fun TileItem(
     item: Card,
     slotIndex: Int,
     maxSlotHeightPx: Float?,
-    wallet: WalletData,
+    cover: Photo?,
+    folderCovers: List<Photo?>,
+    folderCardCount: Int?,
     photoFiles: PhotoFiles,
     dd: DragDropState<Long>,
     highlighted: Boolean,
@@ -728,18 +755,12 @@ private fun TileItem(
     onDrop: (DragResult<Long>) -> Unit,
     onCancel: () -> Unit,
 ) {
-    val count =
-        if (item.isFolder) {
-            val n = wallet.cardsIn(item.id).size
-            pluralStringResource(R.plurals.card_count, n, n)
-        } else {
-            null
-        }
+    val count = folderCardCount?.let { n -> pluralStringResource(R.plurals.card_count, n, n) }
     val isDragged = dd.draggingId == item.id
     CardTile(
         card = item,
-        cover = if (item.isFolder) null else wallet.coverOf(item.id),
-        folderCovers = if (item.isFolder) folderCovers(wallet, item) else emptyList(),
+        cover = cover,
+        folderCovers = folderCovers,
         photoFiles = photoFiles,
         countText = count,
         highlighted = highlighted,

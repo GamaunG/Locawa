@@ -1,6 +1,7 @@
 package loyalty.card.wallet.barcode
 
 import android.graphics.Bitmap
+import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.google.zxing.EncodeHintType
@@ -14,12 +15,39 @@ object BarcodeGenerator {
     private const val WHITE = 0xFFFFFFFF.toInt()
     private val writer = MultiFormatWriter()
 
+    private data class CacheKey(
+        val content: String,
+        val format: BarcodeFormat,
+        val sizePx: Int,
+    )
+
+    private val cache =
+        object : LruCache<CacheKey, ImageBitmap>(cacheSizeKb()) {
+            override fun sizeOf(
+                key: CacheKey,
+                value: ImageBitmap,
+            ): Int = (value.width * value.height * 4 / 1024).coerceAtLeast(1)
+        }
+
+    private fun cacheSizeKb(): Int =
+        (Runtime.getRuntime().maxMemory() / 1024L / 10L)
+            .coerceIn(8 * 1024L, 32 * 1024L)
+            .toInt()
+
+    fun cached(
+        content: String,
+        format: BarcodeFormat,
+        sizePx: Int,
+    ): ImageBitmap? = cache.get(CacheKey(content, format, sizePx))
+
     /** Renders [content] so that it fits a square of [sizePx]; 1D symbols are shorter. */
     fun render(
         content: String,
         format: BarcodeFormat,
         sizePx: Int,
     ): ImageBitmap {
+        val key = CacheKey(content, format, sizePx)
+        cache.get(key)?.let { return it }
         val width = sizePx.coerceAtLeast(32)
         val height = if (format.is2D) width else (width * 0.36f).toInt().coerceAtLeast(24)
         // AztecWriter parses ERROR_CORRECTION as an integer percent; the QR enum
@@ -40,12 +68,17 @@ object BarcodeGenerator {
                 pixels[row + x] = if (matrix.get(x, y)) BLACK else WHITE
             }
         }
-        return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888).asImageBitmap()
+        return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888).asImageBitmap().also {
+            cache.put(key, it)
+        }
     }
 
     suspend fun renderAsync(
         content: String,
         format: BarcodeFormat,
         sizePx: Int,
-    ): ImageBitmap = withContext(Dispatchers.Default) { render(content, format, sizePx) }
+    ): ImageBitmap {
+        cached(content, format, sizePx)?.let { return it }
+        return withContext(Dispatchers.Default) { render(content, format, sizePx) }
+    }
 }
