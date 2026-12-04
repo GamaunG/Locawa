@@ -12,6 +12,7 @@ const val DEFAULT_CARD_COLOR = 0xFF37474FL
 
 @Serializable
 enum class BackgroundType {
+    AUTO,
     COLOR,
     BLUR,
 }
@@ -39,7 +40,7 @@ data class PhotoEdit(
 
 @Serializable
 data class Background(
-    val type: BackgroundType = BackgroundType.COLOR,
+    val type: BackgroundType = BackgroundType.AUTO,
     val color: Long = 0xFF1C1B1F,
     val method: BlurMethod = BlurMethod.SCALED,
     val radius: Int = 12,

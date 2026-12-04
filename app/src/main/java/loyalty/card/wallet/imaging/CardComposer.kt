@@ -20,6 +20,7 @@ object CardComposer {
     const val SCAN_MAX_EDGE = 1200
     const val PREVIEW_MAX_EDGE = 640
 
+    private const val AUTO_FILL_MAX_RATIO_DELTA = 1.10f
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
     /** Perspective-corrects and crops [src] according to [edit]; result long edge is at most [maxEdge]. */
@@ -85,7 +86,7 @@ object CardComposer {
         }
     }
 
-    /** Draws [card] contained in an [outW] x [outH] canvas over [background]. */
+    /** Draws [card] into an [outW] x [outH] canvas over [background]. */
     fun compose(
         card: Bitmap,
         background: Background,
@@ -94,19 +95,32 @@ object CardComposer {
     ): Bitmap {
         val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
-        val fit = fitRect(card.width, card.height, outW, outH)
+        val cardRatio = card.width.toFloat() / card.height.toFloat()
+        val targetRatio = outW.toFloat() / outH.toFloat()
+        val ratioDelta = maxOf(cardRatio / targetRatio, targetRatio / cardRatio)
+        val dest =
+            if (background.type == BackgroundType.AUTO && ratioDelta <= AUTO_FILL_MAX_RATIO_DELTA) {
+                coverRect(card.width, card.height, outW, outH)
+            } else {
+                fitRect(card.width, card.height, outW, outH)
+            }
         when (background.type) {
+            BackgroundType.AUTO -> {
+                if (ratioDelta > AUTO_FILL_MAX_RATIO_DELTA) {
+                    drawEdgeStretch(canvas, card, dest, outW, outH, background.radius)
+                }
+            }
             BackgroundType.COLOR -> {
                 canvas.drawColor(background.color.toInt())
             }
             BackgroundType.BLUR -> {
                 when (background.method) {
                     BlurMethod.SCALED -> drawScaledBlur(canvas, card, outW, outH, background.radius)
-                    BlurMethod.EDGE_STRETCH -> drawEdgeStretch(canvas, card, fit, outW, outH, background.radius)
+                    BlurMethod.EDGE_STRETCH -> drawEdgeStretch(canvas, card, dest, outW, outH, background.radius)
                 }
             }
         }
-        canvas.drawBitmap(card, null, fit, paint)
+        canvas.drawBitmap(card, null, dest, paint)
         return out
     }
 

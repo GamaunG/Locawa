@@ -21,7 +21,8 @@
     <string name="tooltip_more">More options</string>
     <string name="tooltip_view_mode">View mode</string>
     <string name="tooltip_reset">Reset</string>
-    <string name="tooltip_rotate">Rotate</string>
+    <string name="tooltip_rotate_left">Rotate left</string>
+    <string name="tooltip_rotate_right">Rotate right</string>
     <string name="tooltip_close">Close</string>
     <string name="tooltip_open_folder">Open folder</string>
 
@@ -91,6 +92,7 @@
     <string name="editor_tool_perspective">Perspective</string>
     <string name="editor_background">Background</string>
     <string name="editor_bg_color">Color</string>
+    <string name="editor_bg_auto">Auto</string>
     <string name="editor_bg_blur">Blur</string>
     <string name="editor_blur_method">Blur style</string>
     <string name="editor_blur_scaled">Soft</string>
@@ -107,7 +109,7 @@
     <string name="editor_saving">Saving</string>
     <string name="editor_load_failed">Could not load the image</string>
     <string name="editor_save_failed">Could not save the photo</string>
-    <string name="editor_drag_hint">Drag the corner handles onto the card corners; the small side handles move whole edges</string>
+    <string name="editor_save_title">Save photo</string>
     <string name="editor_discard">Discard changes</string>
     <string name="editor_discard_message">Your changes to this photo will be lost.</string>
 

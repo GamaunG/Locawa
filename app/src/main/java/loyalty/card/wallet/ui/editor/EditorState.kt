@@ -3,7 +3,6 @@ package loyalty.card.wallet.ui.editor
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -36,6 +35,11 @@ class EditorState(
 
     fun reset() {
         quad = defaultQuad()
+        background = Background()
+    }
+
+    fun resetTo(targetQuad: FloatArray) {
+        quad = targetQuad.copyOf()
         background = Background()
     }
 
@@ -100,14 +104,19 @@ class EditorState(
             Offset((quad[e * 2] + quad[i1 * 2]) / 2f, (quad[e * 2 + 1] + quad[i1 * 2 + 1]) / 2f)
         }
 
-    /** Rotates the quad together with a 90 degree clockwise rotation of the source. */
-    fun rotatedGeometry(): FloatArray {
-        // Clockwise rotation: old TL becomes TR, and so on.
+    /** Rotates the quad together with a 90 degree rotation of the source. */
+    fun rotatedGeometry(clockwise: Boolean): FloatArray {
         val newQuad = FloatArray(8)
         for (i in 0 until 4) {
-            val j = (i + 1) % 4
-            newQuad[i * 2] = 1f - quad[j * 2 + 1]
-            newQuad[i * 2 + 1] = quad[j * 2]
+            if (clockwise) {
+                val j = (i + 3) % 4
+                newQuad[i * 2] = 1f - quad[j * 2 + 1]
+                newQuad[i * 2 + 1] = quad[j * 2]
+            } else {
+                val j = (i + 1) % 4
+                newQuad[i * 2] = quad[j * 2 + 1]
+                newQuad[i * 2 + 1] = 1f - quad[j * 2]
+            }
         }
         return newQuad
     }
@@ -123,9 +132,12 @@ class EditorState(
     }
 }
 
-/** Rotates [src] 90 degrees clockwise; the caller owns the input's lifetime. */
-fun rotate90(src: Bitmap): Bitmap {
-    val m = Matrix().apply { postRotate(90f) }
+/** Rotates [src] by [degrees]; the caller owns the input's lifetime. */
+fun rotateBitmap(
+    src: Bitmap,
+    degrees: Float,
+): Bitmap {
+    val m = Matrix().apply { postRotate(degrees) }
     return Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
 }
 

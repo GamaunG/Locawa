@@ -21,7 +21,8 @@
     <string name="tooltip_more">Ещё</string>
     <string name="tooltip_view_mode">Режим отображения</string>
     <string name="tooltip_reset">Сбросить</string>
-    <string name="tooltip_rotate">Повернуть</string>
+    <string name="tooltip_rotate_left">Повернуть влево</string>
+    <string name="tooltip_rotate_right">Повернуть вправо</string>
     <string name="tooltip_close">Закрыть</string>
     <string name="tooltip_open_folder">Открыть папку</string>
 
@@ -95,6 +96,7 @@
     <string name="editor_tool_perspective">Перспектива</string>
     <string name="editor_background">Фон</string>
     <string name="editor_bg_color">Цвет</string>
+    <string name="editor_bg_auto">Авто</string>
     <string name="editor_bg_blur">Размытие</string>
     <string name="editor_blur_method">Тип размытия</string>
     <string name="editor_blur_scaled">Мягкое</string>
@@ -111,7 +113,7 @@
     <string name="editor_saving">Сохранение</string>
     <string name="editor_load_failed">Не удалось загрузить изображение</string>
     <string name="editor_save_failed">Не удалось сохранить фото</string>
-    <string name="editor_drag_hint">Перетащите угловые маркеры к углам карты; боковые маркеры двигают целые стороны</string>
+    <string name="editor_save_title">Сохранить фото</string>
     <string name="editor_discard">Отменить изменения</string>
     <string name="editor_discard_message">Изменения этого фото не будут сохранены.</string>
 

@@ -1,5 +1,7 @@
 package loyalty.card.wallet.ui.editor
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -41,23 +44,100 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /** Handle being dragged together with the finger position in window coordinates. */
 data class CornerDrag(
     val index: Int,
     val fingerInWindow: Offset,
+    val canvasDrawSize: Size,
 )
 
 private val HandleVisual = 22.dp
 private val EdgeHandleVisual = 16.dp
 private val HandleTouch = 40.dp
+private val CanvasPadding = 20.dp
+private val EdgePanZone = 20.dp
+private const val MIN_VIEW_SPAN = 0.25f
+
+private data class CanvasGeometry(
+    val srcX: Int,
+    val srcY: Int,
+    val srcW: Int,
+    val srcH: Int,
+    val evx0: Float,
+    val evy0: Float,
+    val evW: Float,
+    val evH: Float,
+    val origin: Offset,
+    val drawSize: Size,
+)
+
+private fun computeTargetView(quad: FloatArray): Rect {
+    var minX = 1f
+    var minY = 1f
+    var maxX = 0f
+    var maxY = 0f
+    for (i in 0 until 4) {
+        minX = minOf(minX, quad[i * 2])
+        maxX = maxOf(maxX, quad[i * 2])
+        minY = minOf(minY, quad[i * 2 + 1])
+        maxY = maxOf(maxY, quad[i * 2 + 1])
+    }
+    val qw = (maxX - minX).coerceAtLeast(0.15f)
+    val qh = (maxY - minY).coerceAtLeast(0.15f)
+    val padX = maxOf(qw * 0.18f, 0.04f)
+    val padY = maxOf(qh * 0.18f, 0.04f)
+    var left = (minX - padX).coerceIn(0f, 1f)
+    var right = (maxX + padX).coerceIn(0f, 1f)
+    var top = (minY - padY).coerceIn(0f, 1f)
+    var bottom = (maxY + padY).coerceIn(0f, 1f)
+    if (right - left < MIN_VIEW_SPAN) {
+        val cx = (left + right) / 2f
+        left = (cx - MIN_VIEW_SPAN / 2f).coerceIn(0f, 1f - MIN_VIEW_SPAN)
+        right = left + MIN_VIEW_SPAN
+    }
+    if (bottom - top < MIN_VIEW_SPAN) {
+        val cy = (top + bottom) / 2f
+        top = (cy - MIN_VIEW_SPAN / 2f).coerceIn(0f, 1f - MIN_VIEW_SPAN)
+        bottom = top + MIN_VIEW_SPAN
+    }
+    return Rect(left, top, right, bottom)
+}
+
+private fun computeGeometry(
+    view: Rect,
+    image: ImageBitmap,
+    maxW: Float,
+    maxH: Float,
+    padPx: Float,
+): CanvasGeometry {
+    val srcX = (view.left * image.width).roundToInt().coerceIn(0, image.width - 1)
+    val srcY = (view.top * image.height).roundToInt().coerceIn(0, image.height - 1)
+    val srcRight = (view.right * image.width).roundToInt().coerceIn(srcX + 1, image.width)
+    val srcBottom = (view.bottom * image.height).roundToInt().coerceIn(srcY + 1, image.height)
+    val srcW = srcRight - srcX
+    val srcH = srcBottom - srcY
+    val evx0 = srcX.toFloat() / image.width
+    val evy0 = srcY.toFloat() / image.height
+    val evW = srcW.toFloat() / image.width
+    val evH = srcH.toFloat() / image.height
+    val availW = (maxW - padPx * 2).coerceAtLeast(1f)
+    val availH = (maxH - padPx * 2).coerceAtLeast(1f)
+    val scale = minOf(availW / srcW, availH / srcH)
+    val drawW = srcW * scale
+    val drawH = srcH * scale
+    val origin = Offset((maxW - drawW) / 2f, (maxH - drawH) / 2f)
+    return CanvasGeometry(srcX, srcY, srcW, srcH, evx0, evy0, evW, evH, origin, Size(drawW, drawH))
+}
 
 /**
- * Image with the perspective quad on top. The large handles drag one corner
- * each; the small accent handles translate both corners of their edge at once
- * for quick rough alignment. The parent receives [CornerDrag] to show the
- * magnifier.
+ * Image with the perspective quad on top. The viewport smoothly zooms toward
+ * the active quad once a drag finishes so smaller selections remain easy to
+ * refine; pulling a handle near the viewport edge expands the view outward.
  */
 @Composable
 fun EditorCanvas(
@@ -70,31 +150,106 @@ fun EditorCanvas(
     val dash = remember { PathEffect.dashPathEffect(floatArrayOf(14f, 10f)) }
     val handleBounds = remember { mutableStateMapOf<Int, Rect>() }
     var canvasOrigin by remember { mutableStateOf(Offset.Zero) }
+    var activeHandle by remember { mutableStateOf<Int?>(null) }
+    var lastFingerInWindow by remember { mutableStateOf<Offset?>(null) }
     val accent = MaterialTheme.colorScheme.primary
 
-    BoxWithConstraints(
-        modifier =
-            modifier
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color.Black.copy(alpha = 0.85f))
-                .onGloballyPositioned { canvasOrigin = it.positionInWindow() },
-    ) {
-        val scale = minOf(maxWidth / image.width, maxHeight / image.height)
-        val drawW = scale * image.width
-        val drawH = scale * image.height
-        val origin = with(density) { Offset(((maxWidth - drawW) / 2).toPx(), ((maxHeight - drawH) / 2).toPx()) }
-        val drawSize = with(density) { Size(drawW.toPx(), drawH.toPx()) }
-        val snapDistance = with(density) { 14.dp.toPx() } / drawSize.width
+    // Re-keyed on image so rotation snaps to the rotated frame immediately.
+    val initView = remember(image) { computeTargetView(state.quad) }
+    val animLeft = remember(image) { Animatable(initView.left) }
+    val animTop = remember(image) { Animatable(initView.top) }
+    val animRight = remember(image) { Animatable(initView.right) }
+    val animBottom = remember(image) { Animatable(initView.bottom) }
 
-        fun corner(i: Int): Offset = origin + Offset(state.quad[i * 2] * drawSize.width, state.quad[i * 2 + 1] * drawSize.height)
+    // Freeze zoom while dragging; settle around the new quad on release, reset, or external change.
+    LaunchedEffect(image, activeHandle, state.quad) {
+        if (activeHandle != null) return@LaunchedEffect
+        val target = computeTargetView(state.quad)
+        coroutineScope {
+            launch { animLeft.animateTo(target.left, tween(240)) }
+            launch { animTop.animateTo(target.top, tween(240)) }
+            launch { animRight.animateTo(target.right, tween(240)) }
+            launch { animBottom.animateTo(target.bottom, tween(240)) }
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = modifier.onGloballyPositioned { canvasOrigin = it.positionInWindow() },
+    ) {
+        val maxW = constraints.maxWidth.toFloat()
+        val maxH = constraints.maxHeight.toFloat()
+        val padPx = with(density) { CanvasPadding.toPx() }
+        val edgeZonePx = with(density) { EdgePanZone.toPx() }
+        val snapPx = with(density) { 14.dp.toPx() }
+        val view = Rect(animLeft.value, animTop.value, animRight.value, animBottom.value)
+        val geom = computeGeometry(view, image, maxW, maxH, padPx)
+        val fullImageDrawSize = Size(geom.drawSize.width / geom.evW, geom.drawSize.height / geom.evH)
+
+        // Expand the zoomed viewport when the finger pushes against an edge.
+        LaunchedEffect(image, activeHandle, maxW, maxH) {
+            val idx = activeHandle ?: return@LaunchedEffect
+            val step = 0.015f
+            while (activeHandle == idx) {
+                val finger = lastFingerInWindow
+                if (finger != null) {
+                    val curView = Rect(animLeft.value, animTop.value, animRight.value, animBottom.value)
+                    val curGeom = computeGeometry(curView, image, maxW, maxH, padPx)
+                    val canvasPos = finger - canvasOrigin
+                    var changed = false
+                    if (canvasPos.x < curGeom.origin.x + edgeZonePx && curView.left > 0f) {
+                        animLeft.snapTo((curView.left - step).coerceAtLeast(0f))
+                        changed = true
+                    }
+                    if (canvasPos.x > curGeom.origin.x + curGeom.drawSize.width - edgeZonePx && curView.right < 1f) {
+                        animRight.snapTo((curView.right + step).coerceAtMost(1f))
+                        changed = true
+                    }
+                    if (canvasPos.y < curGeom.origin.y + edgeZonePx && curView.top > 0f) {
+                        animTop.snapTo((curView.top - step).coerceAtLeast(0f))
+                        changed = true
+                    }
+                    if (canvasPos.y > curGeom.origin.y + curGeom.drawSize.height - edgeZonePx && curView.bottom < 1f) {
+                        animBottom.snapTo((curView.bottom + step).coerceAtMost(1f))
+                        changed = true
+                    }
+                    if (changed) {
+                        val nextView = Rect(animLeft.value, animTop.value, animRight.value, animBottom.value)
+                        val nextGeom = computeGeometry(nextView, image, maxW, maxH, padPx)
+                        val nx =
+                            (nextGeom.evx0 + ((canvasPos.x - nextGeom.origin.x) / nextGeom.drawSize.width) * nextGeom.evW).coerceIn(
+                                0f,
+                                1f,
+                            )
+                        val ny =
+                            (nextGeom.evy0 + ((canvasPos.y - nextGeom.origin.y) / nextGeom.drawSize.height) * nextGeom.evH).coerceIn(
+                                0f,
+                                1f,
+                            )
+                        val snapDist = snapPx / nextGeom.drawSize.width * nextGeom.evW
+                        if (idx < 4) state.moveCorner(idx, nx, ny, snapDist) else state.moveEdge(idx - 4, nx, ny)
+                        val fullSize = Size(nextGeom.drawSize.width / nextGeom.evW, nextGeom.drawSize.height / nextGeom.evH)
+                        onCornerDrag(CornerDrag(idx, finger, fullSize))
+                    }
+                }
+                delay(16)
+            }
+        }
+
+        fun toCanvas(nx: Float, ny: Float): Offset =
+            geom.origin +
+                Offset(
+                    ((nx - geom.evx0) / geom.evW) * geom.drawSize.width,
+                    ((ny - geom.evy0) / geom.evH) * geom.drawSize.height,
+                )
+
+        fun corner(i: Int): Offset = toCanvas(state.quad[i * 2], state.quad[i * 2 + 1])
 
         fun edgeMid(i: Int): Offset {
             val j = (i + 1) % 4
-            return origin +
-                Offset(
-                    (state.quad[i * 2] + state.quad[j * 2]) / 2f * drawSize.width,
-                    (state.quad[i * 2 + 1] + state.quad[j * 2 + 1]) / 2f * drawSize.height,
-                )
+            return toCanvas(
+                (state.quad[i * 2] + state.quad[j * 2]) / 2f,
+                (state.quad[i * 2 + 1] + state.quad[j * 2 + 1]) / 2f,
+            )
         }
 
         val selection =
@@ -108,11 +263,13 @@ fun EditorCanvas(
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawImage(
                 image = image,
-                dstOffset = IntOffset(origin.x.roundToInt(), origin.y.roundToInt()),
-                dstSize = IntSize(drawSize.width.roundToInt(), drawSize.height.roundToInt()),
+                srcOffset = IntOffset(geom.srcX, geom.srcY),
+                srcSize = IntSize(geom.srcW, geom.srcH),
+                dstOffset = IntOffset(geom.origin.x.roundToInt(), geom.origin.y.roundToInt()),
+                dstSize = IntSize(geom.drawSize.width.roundToInt(), geom.drawSize.height.roundToInt()),
             )
             val outside = Path()
-            outside.op(Path().apply { addRect(Rect(Offset.Zero, size)) }, selection, PathOperation.Difference)
+            outside.op(Path().apply { addRect(Rect(geom.origin, geom.drawSize)) }, selection, PathOperation.Difference)
             clipPath(outside) { drawRect(Color.Black.copy(alpha = 0.45f)) }
             drawPath(selection, Color.White, style = Stroke(width = 2.dp.toPx(), pathEffect = dash))
         }
@@ -136,24 +293,41 @@ fun EditorCanvas(
                             detectDragGestures(
                                 onDragStart = { pos ->
                                     val b = handleBounds[i] ?: return@detectDragGestures
-                                    onCornerDrag(CornerDrag(i, b.topLeft + pos))
+                                    val finger = b.topLeft + pos
+                                    activeHandle = i
+                                    lastFingerInWindow = finger
+                                    onCornerDrag(CornerDrag(i, finger, fullImageDrawSize))
                                 },
                                 onDrag = { change, _ ->
                                     change.consume()
                                     val b = handleBounds[i] ?: return@detectDragGestures
                                     val finger = b.topLeft + change.position
+                                    lastFingerInWindow = finger
                                     val canvasPos = finger - canvasOrigin
-                                    val nx = ((canvasPos.x - origin.x) / drawSize.width).coerceIn(0f, 1f)
-                                    val ny = ((canvasPos.y - origin.y) / drawSize.height).coerceIn(0f, 1f)
+                                    val nx = (geom.evx0 + ((canvasPos.x - geom.origin.x) / geom.drawSize.width) * geom.evW).coerceIn(0f, 1f)
+                                    val ny =
+                                        (geom.evy0 + ((canvasPos.y - geom.origin.y) / geom.drawSize.height) * geom.evH).coerceIn(
+                                            0f,
+                                            1f,
+                                        )
+                                    val snapDist = snapPx / geom.drawSize.width * geom.evW
                                     if (i < 4) {
-                                        state.moveCorner(i, nx, ny, snapDistance)
+                                        state.moveCorner(i, nx, ny, snapDist)
                                     } else {
                                         state.moveEdge(i - 4, nx, ny)
                                     }
-                                    onCornerDrag(CornerDrag(i, finger))
+                                    onCornerDrag(CornerDrag(i, finger, fullImageDrawSize))
                                 },
-                                onDragEnd = { onCornerDrag(null) },
-                                onDragCancel = { onCornerDrag(null) },
+                                onDragEnd = {
+                                    activeHandle = null
+                                    lastFingerInWindow = null
+                                    onCornerDrag(null)
+                                },
+                                onDragCancel = {
+                                    activeHandle = null
+                                    lastFingerInWindow = null
+                                    onCornerDrag(null)
+                                },
                             )
                         },
                 contentAlignment = Alignment.Center,

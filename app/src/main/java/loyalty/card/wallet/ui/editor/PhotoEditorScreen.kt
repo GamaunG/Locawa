@@ -3,25 +3,27 @@ package loyalty.card.wallet.ui.editor
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -34,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -43,7 +46,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -66,15 +68,17 @@ import loyalty.card.wallet.EditorSource
 import loyalty.card.wallet.R
 import loyalty.card.wallet.barcode.BarcodeScanner
 import loyalty.card.wallet.barcode.ScannedCode
+import loyalty.card.wallet.data.Background
 import loyalty.card.wallet.data.BackgroundType
 import loyalty.card.wallet.data.BlurMethod
+import loyalty.card.wallet.data.CARD_RATIO
 import loyalty.card.wallet.data.DEFAULT_CARD_COLOR
 import loyalty.card.wallet.data.PhotoEdit
 import loyalty.card.wallet.imaging.BitmapIo
 import loyalty.card.wallet.imaging.CardComposer
+import loyalty.card.wallet.imaging.CardDetector
 import loyalty.card.wallet.ui.components.AppButtonGroup
 import loyalty.card.wallet.ui.components.AppDialog
-import loyalty.card.wallet.ui.components.AppSelectField
 import loyalty.card.wallet.ui.components.AppSnackbarHost
 import loyalty.card.wallet.ui.components.ColorSwatchPicker
 import loyalty.card.wallet.ui.components.DialogButton
@@ -84,18 +88,23 @@ import loyalty.card.wallet.ui.home.barcodeFormatName
 import loyalty.card.wallet.ui.icons.arrow_back
 import loyalty.card.wallet.ui.icons.blur_on
 import loyalty.card.wallet.ui.icons.filter_center_focus
-import loyalty.card.wallet.ui.icons.format_paint
 import loyalty.card.wallet.ui.icons.image
 import loyalty.card.wallet.ui.icons.refresh
+import loyalty.card.wallet.ui.icons.rotate_left
 import loyalty.card.wallet.ui.icons.rotate_right
-import loyalty.card.wallet.ui.icons.transform
 
 private const val PREVIEW_W = 480
-private val PREVIEW_H = (PREVIEW_W / loyalty.card.wallet.data.CARD_RATIO).toInt()
+private val PREVIEW_H = (PREVIEW_W / CARD_RATIO).toInt()
+
+private enum class EditorTab {
+    PERSPECTIVE,
+    BACKGROUND,
+}
 
 /**
- * Photo editor opened for every new or existing photo: the perspective frame,
- * background, quality, and the checklist of codes scanned from the photo.
+ * Non-scrolling photo editor: full-height perspective framing and rotation on
+ * the main tab, live card preview and background styling on the second tab, and
+ * quality + barcode selection in a save dialog.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -116,12 +125,15 @@ fun PhotoEditorScreen(
     var state by remember { mutableStateOf<EditorState?>(null) }
     var photoId by remember { mutableStateOf<Long?>(null) }
     var initialEdit by remember { mutableStateOf(PhotoEdit()) }
+    var detectedQuad by remember { mutableStateOf<FloatArray?>(null) }
+    var rotationTurns by remember { mutableIntStateOf(0) }
     var loadFailed by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
+    var showSaveDialog by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
+    var tab by remember { mutableStateOf(EditorTab.PERSPECTIVE) }
     var cornerDrag by remember { mutableStateOf<CornerDrag?>(null) }
     var rootPosition by remember { mutableStateOf(Offset.Zero) }
-    var canvasInfo by remember { mutableStateOf(Triple(Offset.Zero, 0f, 0f)) }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -133,11 +145,15 @@ fun PhotoEditorScreen(
     LaunchedEffect(Unit) {
         val src = container.pendingEditorSource
         container.pendingEditorSource = null
+        var detected: FloatArray? = null
         val loaded: Pair<Bitmap, PhotoEdit>? =
             withContext(Dispatchers.IO) {
                 when (src) {
                     is EditorSource.NewPhoto -> {
-                        BitmapIo.decodeScaled(src.file, CardComposer.ORIGINAL_MAX_EDGE)?.let { it to PhotoEdit() }
+                        BitmapIo.decodeScaled(src.file, CardComposer.ORIGINAL_MAX_EDGE)?.let { bmp ->
+                            detected = withContext(Dispatchers.Default) { runCatching { CardDetector.detect(bmp) }.getOrNull() }
+                            bmp to PhotoEdit(quad = detected?.toList().orEmpty())
+                        }
                     }
                     is EditorSource.EditPhoto -> {
                         val data = container.wallet.awaitLoaded()
@@ -160,11 +176,13 @@ fun PhotoEditorScreen(
             loadFailed = true
         } else {
             source = loaded.first
+            detectedQuad = detected
             // A stored crop was recorded against the corrected image; fold it
             // into the quad so one frame reproduces the stored look.
             val folded = foldCropIntoQuad(loaded.second, loaded.first.width, loaded.first.height)
-            initialEdit = folded
-            state = EditorState(folded)
+            val editorState = EditorState(folded)
+            state = editorState
+            initialEdit = editorState.edit()
         }
     }
 
@@ -177,18 +195,53 @@ fun PhotoEditorScreen(
 
     val src = source
     val st = state
-    val dirty = st != null && (st.edit() != initialEdit)
+    val dirty = st != null && (st.edit() != initialEdit || rotationTurns % 4 != 0)
+    val canReset = st != null && (!st.isDefault() || rotationTurns % 4 != 0)
 
     fun requestClose() {
+        if (saving) return
         if (dirty) confirmDiscard = true else onDone()
     }
     BackHandler { requestClose() }
 
-    // ---- Live preview (debounced) ----
-    val preview by produceState<ImageBitmap?>(initialValue = null, st?.edit(), src) {
+    fun rotate(clockwise: Boolean) {
+        val s = source ?: return
+        val cur = state ?: return
+        val q = cur.rotatedGeometry(clockwise)
+        val rotated = rotateBitmap(s, if (clockwise) 90f else -90f)
+        if (rotated !== s) retired.add(s)
+        source = rotated
+        cur.applyRotated(q)
+        rotationTurns += if (clockwise) 1 else -1
+    }
+
+    // Two-stage reset when auto-detect is available: first restore the detected
+    // frame (if modified), and a second press resets to the full image.
+    fun resetAll() {
+        val cur = state ?: return
+        val turns = ((rotationTurns % 4) + 4) % 4
+        if (turns != 0) {
+            val s = source ?: return
+            val rotated = rotateBitmap(s, -turns * 90f)
+            if (rotated !== s) retired.add(s)
+            source = rotated
+            rotationTurns = 0
+        }
+        val detected = detectedQuad
+        val atDetected = detected != null && cur.quad.contentEquals(detected) && cur.background == Background()
+        if (detected != null && !atDetected) {
+            cur.resetTo(detected)
+        } else {
+            cur.reset()
+        }
+    }
+
+    // ---- Live card preview (computed only while the Background tab is active) ----
+    val preview by produceState<ImageBitmap?>(initialValue = null, tab, st?.edit(), src) {
+        if (tab != EditorTab.BACKGROUND) return@produceState
         val s = src ?: return@produceState
         val e = st?.edit() ?: return@produceState
-        delay(120)
+        if (value != null) delay(60)
         val bmp =
             withContext(Dispatchers.Default) {
                 runCatching { CardComposer.render(s, e, PREVIEW_W, PREVIEW_H, CardComposer.PREVIEW_MAX_EDGE) }.getOrNull()
@@ -196,46 +249,7 @@ fun PhotoEditorScreen(
         value = bmp?.asImageBitmap()
     }
 
-    // ---- Size estimate (debounced) ----
-    val estimatedSize by produceState(0L, st?.edit(), st?.quality, src) {
-        val s = src ?: return@produceState
-        val e = st?.edit() ?: return@produceState
-        val q = st.quality
-        delay(450)
-        value =
-            withContext(Dispatchers.Default) {
-                runCatching {
-                    val bmp = CardComposer.render(s, e, PREVIEW_W * 2, PREVIEW_H * 2, CardComposer.PREVIEW_MAX_EDGE)
-                    val bytes = BitmapIo.toJpeg(bmp, q).size.toLong() * 4
-                    bytes
-                }.getOrDefault(0L)
-            }
-    }
-
-    // ---- Code scanning (debounced, replaces the previous result) ----
-    var scanned by remember { mutableStateOf<List<ScannedCode>>(emptyList()) }
-    var scanning by remember { mutableStateOf(false) }
-    var selection by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
-    LaunchedEffect(st?.edit(), src) {
-        val s = src ?: return@LaunchedEffect
-        val e = st?.edit() ?: return@LaunchedEffect
-        delay(350)
-        scanning = true
-        val result =
-            withContext(Dispatchers.Default) {
-                runCatching {
-                    val corrected = CardComposer.correct(s, e, CardComposer.SCAN_MAX_EDGE)
-                    val codes = BarcodeScanner.scan(corrected)
-                    if (corrected !== s) corrected.recycle()
-                    codes
-                }.getOrDefault(emptyList())
-            }
-        scanned = result
-        scanning = false
-    }
-    val selectedCodes = scanned.filter { selection[it.key] ?: true }
-
-    fun save() {
+    fun save(selectedCodes: List<ScannedCode>) {
         val s = src ?: return
         val e = st?.edit() ?: return
         val q = st.quality
@@ -272,6 +286,7 @@ fun PhotoEditorScreen(
                     }.getOrDefault(false)
                 }
             saving = false
+            showSaveDialog = false
             if (ok) {
                 onDone()
             } else {
@@ -291,22 +306,9 @@ fun PhotoEditorScreen(
                 title = { Text(stringResource(R.string.editor_title), fontWeight = FontWeight.SemiBold) },
                 actions = {
                     TooltipIconButton(
-                        onClick = {
-                            val s = source ?: return@TooltipIconButton
-                            val cur = state ?: return@TooltipIconButton
-                            val q = cur.rotatedGeometry()
-                            val rotated = rotate90(s)
-                            if (rotated !== s) retired.add(s)
-                            source = rotated
-                            cur.applyRotated(q)
-                        },
-                        tooltip = stringResource(R.string.tooltip_rotate),
-                        enabled = src != null,
-                    ) { Icon(rotate_right, contentDescription = stringResource(R.string.tooltip_rotate)) }
-                    TooltipIconButton(
-                        onClick = { state?.reset() },
+                        onClick = ::resetAll,
                         tooltip = stringResource(R.string.tooltip_reset),
-                        enabled = st != null && dirty,
+                        enabled = canReset,
                     ) {
                         Icon(refresh, contentDescription = stringResource(R.string.tooltip_reset))
                     }
@@ -330,216 +332,116 @@ fun PhotoEditorScreen(
                     .padding(padding)
                     .onGloballyPositioned { rootPosition = it.positionInWindow() },
         ) {
-            Column(
-                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                // Card preview
-                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                AppButtonGroup(
+                    options =
+                        listOf(
+                            stringResource(R.string.editor_tool_perspective),
+                            stringResource(R.string.editor_background),
+                        ),
+                    selected = if (tab == EditorTab.PERSPECTIVE) 0 else 1,
+                    onSelect = { i ->
+                        cornerDrag = null
+                        tab = if (i == 0) EditorTab.PERSPECTIVE else EditorTab.BACKGROUND
+                    },
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                Spacer(Modifier.height(8.dp))
+
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    when (tab) {
+                        EditorTab.PERSPECTIVE -> {
+                            EditorCanvas(
+                                image = imageBitmap,
+                                state = st,
+                                modifier = Modifier.fillMaxSize(),
+                                onCornerDrag = { cornerDrag = it },
+                            )
+                        }
+                        EditorTab.BACKGROUND -> {
+                            BackgroundTabContent(
+                                state = st,
+                                preview = preview,
+                                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                            )
+                        }
+                    }
+                }
+
+                // Bottom bar: rotation pair in Perspective mode on the left; Save anchored on the right.
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (tab == EditorTab.PERSPECTIVE) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        ) {
+                            TooltipIconButton(
+                                onClick = { rotate(clockwise = false) },
+                                tooltip = stringResource(R.string.tooltip_rotate_left),
+                            ) {
+                                Icon(rotate_left, contentDescription = stringResource(R.string.tooltip_rotate_left))
+                            }
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        ) {
+                            TooltipIconButton(
+                                onClick = { rotate(clockwise = true) },
+                                tooltip = stringResource(R.string.tooltip_rotate_right),
+                            ) {
+                                Icon(rotate_right, contentDescription = stringResource(R.string.tooltip_rotate_right))
+                            }
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.width(220.dp).aspectRatio(loyalty.card.wallet.data.CARD_RATIO),
-                    ) {
-                        preview?.let {
-                            Image(
-                                bitmap = it,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)),
-                            )
-                        }
-                    }
-                }
-
-                // Tool header
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(
-                        transform,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.editor_tool_perspective),
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                Text(
-                    text = stringResource(R.string.editor_drag_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                EditorCanvas(
-                    image = imageBitmap,
-                    state = st,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .height(280.dp)
-                            .onGloballyPositioned { coords ->
-                                val canvasSize = coords.size
-                                val scale =
-                                    minOf(canvasSize.width / imageBitmap.width.toFloat(), canvasSize.height / imageBitmap.height.toFloat())
-                                canvasInfo = Triple(coords.positionInWindow(), imageBitmap.width * scale, imageBitmap.height * scale)
-                            },
-                    onCornerDrag = { cornerDrag = it },
-                )
-
-                // Background
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(
-                        format_paint,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    AppButtonGroup(
-                        options = listOf(stringResource(R.string.editor_bg_color), stringResource(R.string.editor_bg_blur)),
-                        selected = if (st.background.type == BackgroundType.COLOR) 0 else 1,
-                        onSelect = { i ->
-                            st.background = st.background.copy(type = if (i == 0) BackgroundType.COLOR else BackgroundType.BLUR)
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                if (st.background.type == BackgroundType.COLOR) {
-                    ColorSwatchPicker(
-                        selected = st.background.color,
-                        onSelect = { st.background = st.background.copy(color = it) },
-                        customTitle = stringResource(R.string.editor_bg_color),
-                        confirmText = stringResource(R.string.ok),
-                        cancelText = stringResource(R.string.cancel),
-                    )
-                } else {
-                    AppSelectField(
-                        value =
-                            stringResource(
-                                if (st.background.method == BlurMethod.SCALED) R.string.editor_blur_scaled else R.string.editor_blur_edges,
-                            ),
-                        options = listOf(stringResource(R.string.editor_blur_scaled), stringResource(R.string.editor_blur_edges)),
-                        onSelect = { i ->
-                            st.background = st.background.copy(method = if (i == 0) BlurMethod.SCALED else BlurMethod.EDGE_STRETCH)
-                        },
-                    )
-                    SettingSliderRow(
-                        title = stringResource(R.string.editor_blur_strength),
-                        value = st.background.radius,
-                        range = 2f..40f,
-                        valueLabel = { it.toString() },
-                        icon = blur_on,
-                        onValueChange = { v -> st.background = st.background.copy(radius = v) },
-                    )
-                }
-
-                // Quality
-                SettingSliderRow(
-                    title = stringResource(R.string.editor_quality),
-                    value = st.quality,
-                    range = 40f..100f,
-                    valueLabel = { "$it%" },
-                    icon = image,
-                    onValueChange = { st.quality = it },
-                )
-                Text(
-                    text = stringResource(R.string.editor_estimated_size, BitmapIo.formatSize(estimatedSize)),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-
-                // Codes found
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(
-                        filter_center_focus,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.editor_codes_found),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
+                        shape = RoundedCornerShape(100.dp),
                         color = MaterialTheme.colorScheme.primary,
-                    )
-                    if (scanning) {
-                        Spacer(Modifier.width(4.dp))
-                        LinearProgressIndicator(modifier = Modifier.width(48.dp).height(3.dp))
-                    }
-                }
-                if (scanned.isEmpty() && !scanning) {
-                    Text(
-                        text = stringResource(R.string.editor_no_codes),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 8.dp),
-                    )
-                }
-                scanned.forEach { code ->
-                    val key = code.key
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { selection = selection + (key to !(selection[key] ?: true)) }
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        onClick = { showSaveDialog = true },
                     ) {
-                        Checkbox(checked = selection[key] ?: true, onCheckedChange = { on -> selection = selection + (key to on) })
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = code.content,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = stringResource(barcodeFormatName(code.format)),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        Text(
+                            text = stringResource(R.string.editor_save),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 28.dp, vertical = 14.dp),
+                        )
                     }
                 }
-                Spacer(Modifier.height(88.dp))
             }
 
             // Magnifier above everything while a handle is dragged.
             cornerDrag?.let { drag ->
-                val (canvasOrigin, drawW, drawH) = canvasInfo
                 Magnifier(
                     image = imageBitmap,
                     point = st.guidePoint(drag.index),
                     fingerLocal = drag.fingerInWindow - rootPosition,
-                    canvasDrawWidthPx = drawW,
-                    canvasDrawHeightPx = drawH,
+                    canvasDrawWidthPx = drag.canvasDrawSize.width,
+                    canvasDrawHeightPx = drag.canvasDrawSize.height,
                     screenWidthPx = with(density) { configuration.screenWidthDp.dp.toPx() },
                     modifier = Modifier.zIndex(20f),
                 )
             }
-
-            // Save button pinned to the bottom
-            Surface(
-                shape = RoundedCornerShape(100.dp),
-                color = MaterialTheme.colorScheme.primary,
-                onClick = { if (!saving) save() },
-                modifier =
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 16.dp)
-                        .fillMaxWidth(0.6f)
-                        .zIndex(15f),
-            ) {
-                Text(
-                    text = stringResource(if (saving) R.string.editor_saving else R.string.editor_save),
-                    color = MaterialTheme.colorScheme.onPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    modifier = Modifier.padding(vertical = 14.dp),
-                )
-            }
         }
+    }
+
+    if (showSaveDialog && src != null && st != null) {
+        SavePhotoDialog(
+            source = src,
+            edit = st.edit(),
+            quality = st.quality,
+            onQualityChange = { st.quality = it },
+            saving = saving,
+            onDismiss = { showSaveDialog = false },
+            onConfirm = { codes -> save(codes) },
+        )
     }
 
     if (confirmDiscard) {
@@ -550,6 +452,225 @@ fun PhotoEditorScreen(
             confirm = DialogButton(text = stringResource(R.string.editor_discard), destructive = true, onClick = onDone),
             dismiss = DialogButton(text = stringResource(R.string.cancel)),
         )
+    }
+}
+
+@Composable
+private fun BackgroundTabContent(
+    state: EditorState,
+    preview: ImageBitmap?,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentAlignment = Alignment.Center,
+        ) {
+            val w = minOf(maxWidth, maxHeight * CARD_RATIO)
+            val h = w / CARD_RATIO
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shadowElevation = 2.dp,
+                modifier = Modifier.size(w, h),
+            ) {
+                preview?.let {
+                    Image(
+                        bitmap = it,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)),
+                    )
+                }
+            }
+        }
+
+        val bgOptions =
+            listOf(
+                BackgroundType.AUTO to stringResource(R.string.editor_bg_auto),
+                BackgroundType.COLOR to stringResource(R.string.editor_bg_color),
+                BackgroundType.BLUR to stringResource(R.string.editor_bg_blur),
+            )
+        AppButtonGroup(
+            options = bgOptions.map { it.second },
+            selected = bgOptions.indexOfFirst { it.first == state.background.type }.coerceAtLeast(0),
+            onSelect = { i -> state.background = state.background.copy(type = bgOptions[i].first) },
+        )
+        when (state.background.type) {
+            BackgroundType.AUTO -> {}
+            BackgroundType.COLOR -> {
+                ColorSwatchPicker(
+                    selected = state.background.color,
+                    onSelect = { state.background = state.background.copy(color = it) },
+                    onDeselect = { state.background = state.background.copy(type = BackgroundType.AUTO) },
+                    customTitle = stringResource(R.string.editor_bg_color),
+                    confirmText = stringResource(R.string.ok),
+                    cancelText = stringResource(R.string.cancel),
+                )
+            }
+            BackgroundType.BLUR -> {
+                AppButtonGroup(
+                    options = listOf(stringResource(R.string.editor_blur_scaled), stringResource(R.string.editor_blur_edges)),
+                    selected = if (state.background.method == BlurMethod.SCALED) 0 else 1,
+                    onSelect = { i ->
+                        state.background = state.background.copy(method = if (i == 0) BlurMethod.SCALED else BlurMethod.EDGE_STRETCH)
+                    },
+                )
+                SettingSliderRow(
+                    title = stringResource(R.string.editor_blur_strength),
+                    value = state.background.radius,
+                    range = 2f..40f,
+                    valueLabel = { it.toString() },
+                    icon = blur_on,
+                    onValueChange = { v -> state.background = state.background.copy(radius = v) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SavePhotoDialog(
+    source: Bitmap,
+    edit: PhotoEdit,
+    quality: Int,
+    onQualityChange: (Int) -> Unit,
+    saving: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (List<ScannedCode>) -> Unit,
+) {
+    var scanned by remember { mutableStateOf<List<ScannedCode>>(emptyList()) }
+    var scanning by remember { mutableStateOf(true) }
+    var selection by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+
+    LaunchedEffect(source, edit) {
+        scanning = true
+        scanned = emptyList()
+        val result =
+            withContext(Dispatchers.Default) {
+                runCatching {
+                    val corrected = CardComposer.correct(source, edit, CardComposer.SCAN_MAX_EDGE)
+                    val codes = BarcodeScanner.scan(corrected)
+                    if (corrected !== source) corrected.recycle()
+                    codes
+                }.getOrDefault(emptyList())
+            }
+        scanned = result
+        scanning = false
+    }
+
+    val estimatedSize by produceState(0L, source, edit, quality) {
+        if (value != 0L) delay(250)
+        value =
+            withContext(Dispatchers.Default) {
+                runCatching {
+                    val bmp = CardComposer.render(source, edit, PREVIEW_W * 2, PREVIEW_H * 2, CardComposer.PREVIEW_MAX_EDGE)
+                    val bytes = BitmapIo.toJpeg(bmp, quality).size.toLong() * 4
+                    bmp.recycle()
+                    bytes
+                }.getOrDefault(0L)
+            }
+    }
+
+    AppDialog(
+        onDismiss = onDismiss,
+        title = stringResource(R.string.editor_save_title),
+        dismissible = !saving,
+        confirm =
+            DialogButton(
+                text = stringResource(if (saving) R.string.editor_saving else R.string.editor_save),
+                busy = saving,
+                enabled = !scanning && !saving,
+                autoDismiss = false,
+                onClick = { onConfirm(scanned.filter { selection[it.key] ?: true }) },
+            ),
+        dismiss = DialogButton(text = stringResource(R.string.cancel), enabled = !saving),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingSliderRow(
+                title = stringResource(R.string.editor_quality),
+                value = quality,
+                range = 40f..100f,
+                valueLabel = { "$it%" },
+                icon = image,
+                onValueChange = onQualityChange,
+            )
+            Text(
+                text = stringResource(R.string.editor_estimated_size, BitmapIo.formatSize(estimatedSize)),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 4.dp),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(
+                    filter_center_focus,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = stringResource(R.string.editor_codes_found),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                if (scanning) {
+                    Spacer(Modifier.width(4.dp))
+                    LinearProgressIndicator(modifier = Modifier.width(48.dp).height(3.dp))
+                }
+            }
+            if (!scanning && scanned.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.editor_no_codes),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (scanned.isNotEmpty()) {
+                Column(
+                    modifier = Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState()),
+                ) {
+                    scanned.forEach { code ->
+                        val key = code.key
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(enabled = !saving) { selection = selection + (key to !(selection[key] ?: true)) }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(
+                                checked = selection[key] ?: true,
+                                enabled = !saving,
+                                onCheckedChange = { on -> selection = selection + (key to on) },
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = code.content,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = stringResource(barcodeFormatName(code.format)),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

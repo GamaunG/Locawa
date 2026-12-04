@@ -59,7 +59,7 @@ private val PRESET_COLORS =
         0xFF37474FL,
     )
 
-/** Preset swatches plus a custom HSV picker. */
+/** Preset swatches plus a custom HSV picker; tapping the active preset invokes [onDeselect] when provided. */
 @Composable
 fun ColorSwatchPicker(
     selected: Long,
@@ -67,6 +67,7 @@ fun ColorSwatchPicker(
     customTitle: String,
     confirmText: String,
     cancelText: String,
+    onDeselect: (() -> Unit)? = null,
 ) {
     val isCustom = selected !in PRESET_COLORS
     var showPicker by remember { mutableStateOf(false) }
@@ -76,7 +77,14 @@ fun ColorSwatchPicker(
         contentPadding = PaddingValues(vertical = 4.dp),
     ) {
         items(PRESET_COLORS) { color ->
-            Swatch(color = Color(color), selected = selected == color, onClick = { onSelect(color) })
+            val isSelected = selected == color
+            Swatch(
+                color = Color(color),
+                selected = isSelected,
+                onClick = {
+                    if (isSelected && onDeselect != null) onDeselect() else onSelect(color)
+                },
+            )
         }
         item {
             Box {
