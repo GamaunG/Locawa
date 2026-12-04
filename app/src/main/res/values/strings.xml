@@ -6,12 +6,7 @@
     <string name="ok">OK</string>
     <string name="save">Save</string>
     <string name="delete">Delete</string>
-    <string name="edit">Edit</string>
     <string name="done">Done</string>
-    <string name="rename">Rename</string>
-    <string name="add">Add</string>
-    <string name="close">Close</string>
-    <string name="retry">Retry</string>
     <string name="unnamed">Unnamed</string>
 
     <!-- Tooltips -->
@@ -23,8 +18,6 @@
     <string name="tooltip_reset">Reset</string>
     <string name="tooltip_rotate_left">Rotate left</string>
     <string name="tooltip_rotate_right">Rotate right</string>
-    <string name="tooltip_close">Close</string>
-    <string name="tooltip_open_folder">Open folder</string>
 
     <!-- Home -->
     <string name="view_mode_list">List</string>
@@ -36,11 +29,9 @@
     <string name="add_pick_file">Choose file</string>
     <string name="add_generate">Generate code</string>
     <string name="folder_default_name">Folder</string>
-    <string name="folder_title">Folder</string>
     <string name="remove_from_folder">Move out of folder</string>
     <string name="folder_created">Folder created</string>
     <string name="card_not_found">Card not found</string>
-    <string name="card_deleted">Card deleted</string>
     <plurals name="card_count">
         <item quantity="one">%d card</item>
         <item quantity="other">%d cards</item>
@@ -62,6 +53,7 @@
     <string name="code_problem_length">Invalid length for this format</string>
     <string name="code_problem_even">An even number of digits is required</string>
     <string name="code_problem_charset">Unsupported characters for this format</string>
+    <string name="code_problem_check_digit">Incorrect check digit</string>
 
     <!-- Card screen -->
     <string name="card_title">Card</string>
@@ -84,8 +76,6 @@
     <string name="code_make_main">Set as main</string>
     <string name="code_delete">Delete code</string>
     <string name="code_delete_message">Delete this code?</string>
-    <string name="code_text_label">Code text</string>
-    <string name="code_format_label">Format</string>
 
     <!-- Photo editor -->
     <string name="editor_title">Edit photo</string>
@@ -94,17 +84,13 @@
     <string name="editor_bg_color">Color</string>
     <string name="editor_bg_auto">Auto</string>
     <string name="editor_bg_blur">Blur</string>
-    <string name="editor_blur_method">Blur style</string>
     <string name="editor_blur_scaled">Soft</string>
     <string name="editor_blur_edges">Edge stretch</string>
     <string name="editor_blur_strength">Blur strength</string>
     <string name="editor_quality">Image quality</string>
     <string name="editor_estimated_size">Estimated size %s</string>
-    <string name="editor_reset">Reset</string>
-    <string name="editor_rotate">Rotate</string>
     <string name="editor_codes_found">Codes found on the photo</string>
     <string name="editor_no_codes">No codes found on the photo</string>
-    <string name="editor_scanning">Scanning…</string>
     <string name="editor_save">Save</string>
     <string name="editor_saving">Saving</string>
     <string name="editor_load_failed">Could not load the image</string>
@@ -156,7 +142,6 @@
     <string name="backup_failed">Operation failed</string>
     <string name="backup_invalid">This archive is not supported</string>
     <string name="backup_newer_schema">The archive was created by a newer version of the application</string>
-    <string name="backup_missing_photos">Some photo files are missing in the archive</string>
 
     <!-- About -->
     <string name="about_title">About</string>

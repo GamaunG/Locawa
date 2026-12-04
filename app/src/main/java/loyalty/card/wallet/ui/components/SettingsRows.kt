@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import loyalty.card.wallet.ui.icons.keyboard_arrow_right
+import kotlin.math.roundToInt
 
 /** Toggle row; tapping anywhere on the row flips the switch. */
 @Composable
@@ -251,11 +252,14 @@ fun SettingSliderRow(
         val sliderState = rememberSliderState(value.toFloat().coerceIn(range.start, range.endInclusive), 0, range)
         LaunchedEffect(value) {
             val target = value.toFloat().coerceIn(range.start, range.endInclusive)
-            if (kotlin.math.abs(sliderState.value - target) > 0.01f) sliderState.value = target
+            // Only an external change moves the thumb; while dragging, the rounded
+            // position already equals the value, so the finger is never overridden.
+            if (sliderState.value.roundToInt() != value) sliderState.value = target
         }
         Slider(
             state = sliderState,
-            onValueChange = { onValueChange(it.toInt()) },
+            // Rounding keeps the thumb under the finger when moving left across an integer.
+            onValueChange = { onValueChange(it.roundToInt()) },
             onValueChangeFinished = onValueChangeFinished,
         )
     }

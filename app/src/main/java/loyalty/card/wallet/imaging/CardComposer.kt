@@ -44,7 +44,7 @@ object CardComposer {
                 } else {
                     src
                 }
-            return cropOf(base, edit.crop)
+            return cropOf(base, edit.crop, src)
         }
         val quad = pixelQuad(src, edit)
         val (qw, qh) = Perspective.quadSize(quad)
@@ -54,12 +54,14 @@ object CardComposer {
         val outH = (qh * scale).roundToInt().coerceAtLeast(8)
         val warped = Perspective.warp(src, quad, outW, outH)
         val base = warped ?: Bitmap.createScaledBitmap(src, outW, outH, true)
-        return cropOf(base, edit.crop)
+        return cropOf(base, edit.crop, src)
     }
 
+    /** [src] is the caller's bitmap; it is never recycled here even when it doubles as [base]. */
     private fun cropOf(
         base: Bitmap,
         crop: List<Float>,
+        src: Bitmap,
     ): Bitmap {
         if (crop.size != 4) return base
         val l = (crop[0] * base.width).roundToInt().coerceIn(0, base.width - 1)
@@ -68,7 +70,7 @@ object CardComposer {
         val b = (crop[3] * base.height).roundToInt().coerceIn(t + 1, base.height)
         if (l == 0 && t == 0 && r == base.width && b == base.height) return base
         val cropped = Bitmap.createBitmap(base, l, t, r - l, b - t)
-        if (cropped !== base) base.recycle()
+        if (cropped !== base && base !== src) base.recycle()
         return cropped
     }
 
@@ -161,10 +163,11 @@ object CardComposer {
     ) {
         val sw = 24
         val sh = (24f * card.height / card.width).roundToInt().coerceAtLeast(1)
+        // createScaledBitmap returns its input unchanged when the size already matches.
         val small = Bitmap.createScaledBitmap(card, sw, sh, true)
         val blurred = Blur.blur(small, radius)
         canvas.drawBitmap(blurred, null, coverRect(blurred.width, blurred.height, outW, outH), paint)
-        small.recycle()
+        if (small !== card) small.recycle()
         blurred.recycle()
     }
 

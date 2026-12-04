@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import loyalty.card.wallet.imaging.AdaptiveIcon
 import java.io.File
@@ -111,7 +112,34 @@ class AppContainer(
                 .getLongVersionCode(app.packageManager.getPackageInfo(app.packageName, 0))
         }.getOrDefault(0L)
 
+    init {
+        // Sweep leftovers of interrupted exports, imports or crashes. Recent
+        // camera captures are kept so a process-death TakePicture return still
+        // finds its file.
+        applicationScope.launch(Dispatchers.IO) { cleanupStaleCache(app.cacheDir) }
+    }
+
+    private fun cleanupStaleCache(cacheDir: File) {
+        val cameraCutoff = System.currentTimeMillis() - CAMERA_CACHE_TTL_MS
+        cacheDir.listFiles()?.forEach { entry ->
+            when {
+                entry.name == "export.zip" ||
+                    entry.name.startsWith("picked-") ||
+                    entry.name.startsWith("import-") ||
+                    entry.name == "image_cache" ||
+                    entry.name == "coil3_disk_cache" -> {
+                    entry.deleteRecursively()
+                }
+                entry.name == "camera" && entry.isDirectory -> {
+                    entry.listFiles()?.forEach { f -> if (f.isFile && f.lastModified() < cameraCutoff) f.delete() }
+                }
+            }
+        }
+    }
+
     companion object {
+        private const val CAMERA_CACHE_TTL_MS = 3_600_000L
+
         fun from(context: Context): AppContainer = (context.applicationContext as LocawaApp).container
     }
 }

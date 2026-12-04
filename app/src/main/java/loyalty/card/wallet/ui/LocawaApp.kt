@@ -6,6 +6,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -13,6 +14,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import kotlinx.coroutines.flow.first
 import loyalty.card.wallet.AppContainer
+import loyalty.card.wallet.EditorSource
 import loyalty.card.wallet.R
 import loyalty.card.wallet.data.ShortcutTarget
 import loyalty.card.wallet.ui.card.CardScreen
@@ -21,6 +23,7 @@ import loyalty.card.wallet.ui.home.HomeScreen
 import loyalty.card.wallet.ui.settings.AboutScreen
 import loyalty.card.wallet.ui.settings.SettingsScreen
 import loyalty.card.wallet.ui.show.ShowScreen
+import java.io.File
 
 object Routes {
     const val HOME = "home"
@@ -34,7 +37,13 @@ object Routes {
 
     fun show(cardId: Long, index: Int) = "show/$cardId?index=$index"
 
-    fun editor(cardId: Long) = "editor?cardId=$cardId"
+    /** [folderId] is the folder a new card (cardId = [CARD_NEW]) should be created in. */
+    fun editor(
+        cardId: Long,
+        folderId: Long? = null,
+    ): String = "editor?cardId=$cardId&folderId=${folderId ?: CARD_NEW}"
+
+    const val EDITOR_ROUTE = "editor?cardId={cardId}&folderId={folderId}"
 }
 
 @Composable
@@ -44,14 +53,44 @@ fun LocawaApp(
 ) {
     val navController = rememberNavController()
 
+    // Navigation helpers are scoped to the calling NavBackStackEntry: once it
+    // starts leaving, currentBackStackEntry updates synchronously, so duplicate
+    // taps during transitions cannot stack screens or pop the root destination.
+    fun NavBackStackEntry.safeNavigate(route: String) {
+        if (navController.currentBackStackEntry == this) {
+            navController.navigate(route)
+        }
+    }
+
+    fun NavBackStackEntry.safePopBack() {
+        if (navController.currentBackStackEntry == this && navController.previousBackStackEntry != null) {
+            navController.popBackStack()
+        }
+    }
+
     /** Back from a screen opened directly by a shortcut lands on Home instead of leaving the app. */
-    fun backOrHome() {
+    fun NavBackStackEntry.safeBackOrHome() {
+        if (navController.currentBackStackEntry != this) return
         if (navController.previousBackStackEntry == null) {
             navController.navigate(Routes.HOME) { popUpTo(0) { inclusive = true } }
         } else {
             navController.popBackStack()
         }
     }
+
+    fun NavBackStackEntry.safeOpenEditor(
+        file: File,
+        cardId: Long,
+        folderId: Long? = null,
+    ) {
+        if (navController.currentBackStackEntry == this) {
+            container.pendingEditorSource = EditorSource.NewPhoto(file)
+            navController.navigate(Routes.editor(cardId, folderId))
+        } else {
+            file.delete()
+        }
+    }
+
     val context = LocalContext.current
     val pendingCard by container.pendingShortcutCard.collectAsStateWithLifecycle()
     val wallet by container.wallet.state.collectAsStateWithLifecycle()
@@ -78,19 +117,14 @@ fun LocawaApp(
     }
 
     NavHost(navController = navController, startDestination = startRoute) {
-        composable(Routes.HOME) {
+        composable(Routes.HOME) { entry ->
             HomeScreen(
                 container = container,
                 folderId = null,
-                onOpenCard = { navController.navigate(Routes.card(it)) },
-                onOpenFolder = { navController.navigate(Routes.folder(it)) },
-                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                onPhotoReady = { file ->
-                    container.pendingEditorSource =
-                        loyalty.card.wallet.EditorSource
-                            .NewPhoto(file)
-                    navController.navigate(Routes.editor(Routes.CARD_NEW))
-                },
+                onOpenCard = { entry.safeNavigate(Routes.card(it)) },
+                onOpenFolder = { entry.safeNavigate(Routes.folder(it)) },
+                onOpenSettings = { entry.safeNavigate(Routes.SETTINGS) },
+                onPhotoReady = { file -> entry.safeOpenEditor(file, Routes.CARD_NEW) },
             )
         }
         composable(
@@ -101,16 +135,11 @@ fun LocawaApp(
             HomeScreen(
                 container = container,
                 folderId = id,
-                onOpenCard = { navController.navigate(Routes.card(it)) },
-                onOpenFolder = { navController.navigate(Routes.folder(it)) },
-                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                onPhotoReady = { file ->
-                    container.pendingEditorSource =
-                        loyalty.card.wallet.EditorSource
-                            .NewPhoto(file)
-                    navController.navigate(Routes.editor(Routes.CARD_NEW))
-                },
-                onBack = { navController.popBackStack() },
+                onOpenCard = { entry.safeNavigate(Routes.card(it)) },
+                onOpenFolder = { entry.safeNavigate(Routes.folder(it)) },
+                onOpenSettings = { entry.safeNavigate(Routes.SETTINGS) },
+                onPhotoReady = { file -> entry.safeOpenEditor(file, Routes.CARD_NEW, id) },
+                onBack = { entry.safePopBack() },
             )
         }
         composable(
@@ -121,20 +150,15 @@ fun LocawaApp(
             CardScreen(
                 container = container,
                 cardId = id,
-                onBack = ::backOrHome,
-                onShow = { index -> navController.navigate(Routes.show(id, index)) },
+                onBack = { entry.safeBackOrHome() },
+                onShow = { index -> entry.safeNavigate(Routes.show(id, index)) },
                 onEditPhoto = { photoId ->
-                    container.pendingEditorSource =
-                        loyalty.card.wallet.EditorSource
-                            .EditPhoto(photoId)
-                    navController.navigate(Routes.editor(id))
+                    if (navController.currentBackStackEntry == entry) {
+                        container.pendingEditorSource = EditorSource.EditPhoto(photoId)
+                        navController.navigate(Routes.editor(id))
+                    }
                 },
-                onPhotoReady = { file ->
-                    container.pendingEditorSource =
-                        loyalty.card.wallet.EditorSource
-                            .NewPhoto(file)
-                    navController.navigate(Routes.editor(id))
-                },
+                onPhotoReady = { file -> entry.safeOpenEditor(file, id) },
             )
         }
         composable(
@@ -152,14 +176,18 @@ fun LocawaApp(
                 container = container,
                 cardId = entry.arguments?.getLong("cardId") ?: -1L,
                 initialIndex = entry.arguments?.getInt("index") ?: 0,
-                onBack = ::backOrHome,
+                onBack = { entry.safeBackOrHome() },
             )
         }
         composable(
-            route = "editor?cardId={cardId}",
+            route = Routes.EDITOR_ROUTE,
             arguments =
                 listOf(
                     navArgument("cardId") {
+                        type = NavType.LongType
+                        defaultValue = Routes.CARD_NEW
+                    },
+                    navArgument("folderId") {
                         type = NavType.LongType
                         defaultValue = Routes.CARD_NEW
                     },
@@ -168,20 +196,21 @@ fun LocawaApp(
             PhotoEditorScreen(
                 container = container,
                 cardId = entry.arguments?.getLong("cardId") ?: Routes.CARD_NEW,
-                onDone = ::backOrHome,
+                folderId = entry.arguments?.getLong("folderId")?.takeIf { it >= 0 },
+                onDone = { entry.safeBackOrHome() },
             )
         }
-        composable(Routes.SETTINGS) {
+        composable(Routes.SETTINGS) { entry ->
             SettingsScreen(
                 container = container,
-                onBack = { navController.popBackStack() },
-                onOpenAbout = { navController.navigate(Routes.ABOUT) },
+                onBack = { entry.safePopBack() },
+                onOpenAbout = { entry.safeNavigate(Routes.ABOUT) },
             )
         }
-        composable(Routes.ABOUT) {
+        composable(Routes.ABOUT) { entry ->
             AboutScreen(
                 container = container,
-                onBack = { navController.popBackStack() },
+                onBack = { entry.safePopBack() },
             )
         }
     }

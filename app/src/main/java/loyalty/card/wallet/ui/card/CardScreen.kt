@@ -1,5 +1,6 @@
 package loyalty.card.wallet.ui.card
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -64,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import loyalty.card.wallet.AppContainer
@@ -139,7 +141,9 @@ fun CardScreen(
     val currentIndex = pagerState.currentPage.coerceIn(0, (codes.size - 1).coerceAtLeast(0))
     val currentCode = codes.getOrNull(currentIndex)
 
-    var editingTitle by remember { mutableStateOf(false) }
+    var editingTitle by remember(cardId) { mutableStateOf(false) }
+    // Title edits stay in a draft; the wallet is written only when editing is confirmed.
+    var titleDraft by remember(cardId) { mutableStateOf("") }
     var menuOpen by remember { mutableStateOf(false) }
     var confirmDeleteCard by remember { mutableStateOf(false) }
     var editingCode by remember { mutableStateOf<Code?>(null) }
@@ -150,6 +154,27 @@ fun CardScreen(
     var codeMenuOpen by remember { mutableStateOf(false) }
     var codeMenuFor by remember { mutableStateOf<Code?>(null) }
     var showCardColor by remember { mutableStateOf(false) }
+    var closing by remember(cardId) { mutableStateOf(false) }
+
+    fun closeOnce() {
+        if (!closing) {
+            closing = true
+            onBack()
+        }
+    }
+
+    fun startTitleEdit() {
+        titleDraft = card?.name.orEmpty()
+        editingTitle = true
+    }
+
+    fun commitTitle() {
+        editingTitle = false
+        val target = card ?: return
+        if (titleDraft != target.name) container.applicationScope.launch { container.wallet.renameCard(target.id, titleDraft) }
+    }
+
+    BackHandler(enabled = editingTitle) { editingTitle = false }
 
     val codeDd = rememberDragDropState<Long>()
     val photoDd = rememberDragDropState<Long>()
@@ -229,7 +254,7 @@ fun CardScreen(
         val order = moveToIndex(current, result.draggedId, dropSlot) { it.id }.map { it.id }
         if (order != current.map { it.id }) {
             pendingCodeOrder = order
-            scope.launch {
+            container.applicationScope.launch(Dispatchers.Main.immediate) {
                 try {
                     container.wallet.reorderCodes(cardId, order)
                 } finally {
@@ -249,7 +274,7 @@ fun CardScreen(
         val order = moveToIndex(current, result.draggedId, dropSlot) { it.id }.map { it.id }
         if (order != current.map { it.id }) {
             pendingPhotoOrder = order
-            scope.launch {
+            container.applicationScope.launch(Dispatchers.Main.immediate) {
                 try {
                     container.wallet.reorderPhotos(cardId, order)
                 } finally {
@@ -279,14 +304,14 @@ fun CardScreen(
                     if (editingTitle && card != null) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             AppTextFieldDone(
-                                value = card.name,
-                                onValueChange = { name -> scope.launch { container.wallet.renameCard(cardId, name) } },
-                                onDone = { editingTitle = false },
+                                value = titleDraft,
+                                onValueChange = { titleDraft = it },
+                                onDone = { commitTitle() },
                                 placeholder = stringResource(R.string.card_name_hint),
                                 modifier = Modifier.weight(1f),
                             )
                             IconButton(
-                                onClick = { editingTitle = false },
+                                onClick = { commitTitle() },
                             ) { Icon(check, contentDescription = stringResource(R.string.done)) }
                         }
                     } else {
@@ -295,7 +320,7 @@ fun CardScreen(
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.clickable { editingTitle = true },
+                            modifier = Modifier.clickable { startTitleEdit() },
                         )
                     }
                 },
@@ -338,7 +363,7 @@ fun CardScreen(
     ) { padding ->
         if (wallet != null && card == null) {
             // Deleted elsewhere (e.g. from a shortcut while open).
-            LaunchedEffect(Unit) { onBack() }
+            LaunchedEffect(Unit) { closeOnce() }
             return@Scaffold
         }
         Box(
@@ -408,7 +433,7 @@ fun CardScreen(
                                         isFirst = codes.firstOrNull()?.id == code.id,
                                         onMakeMain = {
                                             codeMenuOpen = false
-                                            scope.launch {
+                                            container.applicationScope.launch {
                                                 container.wallet.reorderCodes(
                                                     cardId,
                                                     listOf(code.id) + codes.filter { it.id != code.id }.map { it.id },
@@ -493,7 +518,7 @@ fun CardScreen(
                                         isFirst = i == 0,
                                         onMakeMain = {
                                             codeMenuFor = null
-                                            scope.launch {
+                                            container.applicationScope.launch {
                                                 container.wallet.reorderCodes(
                                                     cardId,
                                                     listOf(code.id) + codes.filter { it.id != code.id }.map { it.id },
@@ -568,7 +593,7 @@ fun CardScreen(
                                             leadingIcon = loyalty.card.wallet.ui.icons.flip_to_front,
                                             onClick = {
                                                 photoMenu = null
-                                                scope.launch {
+                                                container.applicationScope.launch {
                                                     container.wallet.reorderPhotos(
                                                         cardId,
                                                         listOf(photo.id) + photos.filter { it.id != photo.id }.map { it.id },
@@ -674,7 +699,7 @@ fun CardScreen(
             confirmDeleteCard = false
             scope.launch {
                 container.wallet.deleteCard(cardId)
-                onBack()
+                closeOnce()
             }
         },
         onDismiss = { confirmDeleteCard = false },
@@ -686,7 +711,7 @@ fun CardScreen(
         confirmText = stringResource(R.string.delete),
         dismissText = stringResource(R.string.cancel),
         onConfirm = {
-            confirmDeleteCode?.let { code -> scope.launch { container.wallet.deleteCode(code.id) } }
+            confirmDeleteCode?.let { code -> container.applicationScope.launch { container.wallet.deleteCode(code.id) } }
             confirmDeleteCode = null
         },
         onDismiss = { confirmDeleteCode = null },
@@ -698,7 +723,7 @@ fun CardScreen(
         confirmText = stringResource(R.string.delete),
         dismissText = stringResource(R.string.cancel),
         onConfirm = {
-            confirmDeletePhoto?.let { photo -> scope.launch { container.wallet.deletePhoto(photo.id) } }
+            confirmDeletePhoto?.let { photo -> container.applicationScope.launch { container.wallet.deletePhoto(photo.id) } }
             confirmDeletePhoto = null
         },
         onDismiss = { confirmDeletePhoto = null },
@@ -713,7 +738,7 @@ fun CardScreen(
             title = stringResource(R.string.code_edit),
             confirmText = stringResource(R.string.save),
             onCreate = { _, content, format, _ ->
-                scope.launch { container.wallet.updateCode(code.id, content, format.name) }
+                container.applicationScope.launch { container.wallet.updateCode(code.id, content, format.name) }
                 editingCode = null
             },
         )
@@ -725,20 +750,36 @@ fun CardScreen(
             initialColor = 0,
             onCreate = { _, content, format, _ ->
                 showGenerate = false
-                scope.launch { container.wallet.addCode(cardId, content, format.name) }
+                container.applicationScope.launch { container.wallet.addCode(cardId, content, format.name) }
             },
         )
     }
     if (showCardColor && card != null) {
+        // The choice is applied only by OK; Cancel keeps the stored color.
+        var pickedColor by remember(card.id) { mutableStateOf(card.color) }
         AppDialog(
             onDismiss = { showCardColor = false },
             title = stringResource(R.string.card_color_title),
-            confirm = DialogButton(text = stringResource(R.string.ok)),
+            confirm =
+                DialogButton(
+                    text = stringResource(R.string.ok),
+                    onClick = {
+                        val target = card
+                        if (pickedColor != target.color) {
+                            container.applicationScope.launch {
+                                container.wallet.setCardColor(
+                                    target.id,
+                                    pickedColor,
+                                )
+                            }
+                        }
+                    },
+                ),
             dismiss = DialogButton(text = stringResource(R.string.cancel)),
         ) {
             ColorSwatchPicker(
-                selected = card.color,
-                onSelect = { color -> scope.launch { container.wallet.setCardColor(card.id, color) } },
+                selected = pickedColor,
+                onSelect = { pickedColor = it },
                 customTitle = stringResource(R.string.card_color_title),
                 confirmText = stringResource(R.string.ok),
                 cancelText = stringResource(R.string.cancel),

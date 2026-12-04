@@ -105,7 +105,8 @@ data class WalletData(
 
     fun photosOf(cardId: Long): List<Photo> = photos.filter { it.cardId == cardId }.sortedBy { it.sortIndex }
 
-    fun coverOf(cardId: Long): Photo? = photos.firstOrNull { it.cardId == cardId && it.sortIndex == 0 }
+    /** First photo in display order; the cover survives deletions of earlier photos. */
+    fun coverOf(cardId: Long): Photo? = photosOf(cardId).firstOrNull()
 
     fun photoFileNames(): Set<String> = photos.flatMap { listOf(it.file, it.original) }.toSet()
 

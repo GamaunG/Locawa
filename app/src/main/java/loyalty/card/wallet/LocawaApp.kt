@@ -5,6 +5,7 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.memory.MemoryCache
+import coil3.request.CachePolicy
 
 class LocawaApp :
     Application(),
@@ -22,5 +23,9 @@ class LocawaApp :
             .Builder(context)
             .memoryCache {
                 MemoryCache.Builder().maxSizePercent(context, 0.2).build()
-            }.build()
+            }
+            // Every image is a local file; a disk cache would only duplicate them.
+            .diskCache { null }
+            .diskCachePolicy(CachePolicy.DISABLED)
+            .build()
 }

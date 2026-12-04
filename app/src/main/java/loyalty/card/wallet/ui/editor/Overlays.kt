@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -184,6 +185,11 @@ fun EditorCanvas(
         val view = Rect(animLeft.value, animTop.value, animRight.value, animBottom.value)
         val geom = computeGeometry(view, image, maxW, maxH, padPx)
         val fullImageDrawSize = Size(geom.drawSize.width / geom.evW, geom.drawSize.height / geom.evH)
+        // pointerInput blocks outlive recompositions; the drag callbacks must read
+        // the geometry of the current frame, not the one captured when they started.
+        val currentGeom by rememberUpdatedState(geom)
+        val currentFullImageDrawSize by rememberUpdatedState(fullImageDrawSize)
+        val currentOnCornerDrag by rememberUpdatedState(onCornerDrag)
 
         // Expand the zoomed viewport when the finger pushes against an edge.
         LaunchedEffect(image, activeHandle, maxW, maxH) {
@@ -296,27 +302,28 @@ fun EditorCanvas(
                                     val finger = b.topLeft + pos
                                     activeHandle = i
                                     lastFingerInWindow = finger
-                                    onCornerDrag(CornerDrag(i, finger, fullImageDrawSize))
+                                    currentOnCornerDrag(CornerDrag(i, finger, currentFullImageDrawSize))
                                 },
                                 onDrag = { change, _ ->
                                     change.consume()
                                     val b = handleBounds[i] ?: return@detectDragGestures
                                     val finger = b.topLeft + change.position
                                     lastFingerInWindow = finger
+                                    val g = currentGeom
                                     val canvasPos = finger - canvasOrigin
-                                    val nx = (geom.evx0 + ((canvasPos.x - geom.origin.x) / geom.drawSize.width) * geom.evW).coerceIn(0f, 1f)
+                                    val nx = (g.evx0 + ((canvasPos.x - g.origin.x) / g.drawSize.width) * g.evW).coerceIn(0f, 1f)
                                     val ny =
-                                        (geom.evy0 + ((canvasPos.y - geom.origin.y) / geom.drawSize.height) * geom.evH).coerceIn(
+                                        (g.evy0 + ((canvasPos.y - g.origin.y) / g.drawSize.height) * g.evH).coerceIn(
                                             0f,
                                             1f,
                                         )
-                                    val snapDist = snapPx / geom.drawSize.width * geom.evW
+                                    val snapDist = snapPx / g.drawSize.width * g.evW
                                     if (i < 4) {
                                         state.moveCorner(i, nx, ny, snapDist)
                                     } else {
                                         state.moveEdge(i - 4, nx, ny)
                                     }
-                                    onCornerDrag(CornerDrag(i, finger, fullImageDrawSize))
+                                    currentOnCornerDrag(CornerDrag(i, finger, currentFullImageDrawSize))
                                 },
                                 onDragEnd = {
                                     activeHandle = null

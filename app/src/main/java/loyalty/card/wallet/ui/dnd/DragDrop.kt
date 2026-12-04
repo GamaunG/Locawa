@@ -23,10 +23,10 @@ import kotlin.math.abs
 import kotlin.math.hypot
 
 /**
- * Long-press drag and drop for a set of keyed items. Items report their visual
- * bounds (and optionally index-keyed slot bounds for live-reordering lists);
- * the state tracks the dragged key, the finger position and the target with
- * boundary hysteresis, and the layout renders the ghost in a root overlay.
+ * Long-press drag and drop for a set of keyed, ordered items. Items report their
+ * visual bounds and index-keyed slot bounds; the state tracks the dragged key,
+ * the finger position and the slot under it with boundary hysteresis, and the
+ * layout renders the ghost in a root overlay.
  */
 @Stable
 class DragDropState<T : Any>(
@@ -40,13 +40,10 @@ class DragDropState<T : Any>(
         private set
     var draggedBounds by mutableStateOf<Rect?>(null)
         private set
-    var targetId by mutableStateOf<T?>(null)
-        private set
     var rootPositionInWindow by mutableStateOf(Offset.Zero)
     var appBarBounds by mutableStateOf<Rect?>(null)
         private set
     val itemBounds: MutableMap<T, Rect> = mutableStateMapOf()
-    val slotBounds: MutableMap<T, Rect> = mutableStateMapOf()
     val slotRects: MutableMap<Int, Rect> = mutableStateMapOf()
 
     val isActive: Boolean get() = draggingId != null
@@ -61,24 +58,11 @@ class DragDropState<T : Any>(
         draggedBounds = bounds
         dragCenter = fingerInWindow
         grabOffset = fingerInWindow - bounds.topLeft
-        targetId = null
     }
 
     fun dragBy(delta: Offset) {
         if (draggingId == null) return
         dragCenter += delta
-        retarget()
-    }
-
-    fun retarget() {
-        val id = draggingId ?: return
-        if (overAppBar) {
-            targetId = null
-            return
-        }
-        if (slotBounds.isEmpty()) return
-        val next = hitTest(slotBounds, dragCenter, targetId ?: id)
-        targetId = if (next == id) null else next
     }
 
     fun slotAt(
@@ -93,9 +77,6 @@ class DragDropState<T : Any>(
         if (delta == Offset.Zero) return
         slotRects.keys.toList().forEach { key ->
             slotRects[key]?.let { slotRects[key] = it.translate(delta) }
-        }
-        slotBounds.keys.toList().forEach { key ->
-            slotBounds[key]?.let { slotBounds[key] = it.translate(delta) }
         }
     }
 
@@ -125,7 +106,7 @@ class DragDropState<T : Any>(
 
     fun endDrag(): DragResult<T>? {
         val id = draggingId ?: return null
-        val result = DragResult(id, targetId, overAppBar)
+        val result = DragResult(id, overAppBar)
         clear()
         return result
     }
@@ -134,7 +115,6 @@ class DragDropState<T : Any>(
 
     private fun clear() {
         draggingId = null
-        targetId = null
         draggedBounds = null
     }
 
@@ -150,7 +130,7 @@ class DragDropState<T : Any>(
 
 data class DragResult<T : Any>(
     val draggedId: T,
-    val targetId: T?,
+    /** True when the finger was released over the app bar (the "move out of folder" zone). */
     val overAppBar: Boolean,
 )
 
@@ -164,15 +144,15 @@ fun <T : Any> rememberDragDropState(): DragDropState<T> {
 fun Modifier.dragDropRoot(state: DragDropState<*>): Modifier = onGloballyPositioned { state.rootPositionInWindow = it.positionInWindow() }
 
 /**
- * Registers an item for drag and drop; [onDrop] receives the result of a finished drag.
- * Pass [slotIndex] with [freezeSlotsWhileActive] when the list animates live reorder
- * previews so slot geometry stays anchored while cards slide between slots.
+ * Registers item [id] at list position [slotIndex] for drag and drop; [onDrop]
+ * receives the result of a finished drag. With [freezeSlotsWhileActive] the slot
+ * geometry stays anchored while the list animates its live reorder preview.
  */
 @Composable
 fun <T : Any> Modifier.dragDropItem(
     state: DragDropState<T>,
     id: T,
-    slotIndex: Int? = null,
+    slotIndex: Int,
     freezeSlotsWhileActive: Boolean = false,
     maxSlotHeightPx: Float? = null,
     enabled: Boolean = true,
@@ -184,15 +164,10 @@ fun <T : Any> Modifier.dragDropItem(
     val currentOnDrop = rememberUpdatedState(onDrop)
     val currentOnCancel = rememberUpdatedState(onCancel)
     val currentOnStarted = rememberUpdatedState(onDragStarted)
-    DisposableEffect(id) {
+    DisposableEffect(id, slotIndex) {
         onDispose {
             state.itemBounds.remove(id)
-            if (slotIndex == null && !state.isActive) state.slotBounds.remove(id)
-        }
-    }
-    if (slotIndex != null) {
-        DisposableEffect(slotIndex) {
-            onDispose { if (!state.isActive) state.slotRects.remove(slotIndex) }
+            if (!state.isActive) state.slotRects.remove(slotIndex)
         }
     }
     return this
@@ -206,12 +181,8 @@ fun <T : Any> Modifier.dragDropItem(
                 } else {
                     bounds
                 }
-            if (slotIndex != null) {
-                if (!state.isActive || !freezeSlotsWhileActive || slotIndex !in state.slotRects) {
-                    state.slotRects[slotIndex] = slotRect
-                }
-            } else if (!state.isActive || !freezeSlotsWhileActive || id !in state.slotBounds) {
-                state.slotBounds[id] = slotRect
+            if (!state.isActive || !freezeSlotsWhileActive || slotIndex !in state.slotRects) {
+                state.slotRects[slotIndex] = slotRect
             }
         }.pointerInput(id) {
             detectDragGesturesAfterLongPress(

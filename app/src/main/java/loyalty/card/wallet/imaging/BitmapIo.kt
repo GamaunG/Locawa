@@ -1,10 +1,8 @@
 package loyalty.card.wallet.imaging
 
-import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
-import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -13,31 +11,6 @@ import java.util.Locale
 
 /** Decoding with EXIF orientation and bounded resolution; JPEG encoding helpers. */
 object BitmapIo {
-    fun decodeScaled(
-        context: Context,
-        uri: Uri,
-        maxEdge: Int,
-    ): Bitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        runCatching { context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) } }
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        val opts =
-            BitmapFactory.Options().apply {
-                inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, maxEdge)
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-            }
-        val decoded =
-            runCatching { context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } }
-                .getOrNull() ?: return null
-        val orientation =
-            runCatching {
-                context.contentResolver.openInputStream(uri)?.use {
-                    ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
-                }
-            }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
-        return orientAndFit(decoded, orientation, maxEdge)
-    }
-
     fun decodeScaled(
         file: File,
         maxEdge: Int,

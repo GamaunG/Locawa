@@ -45,6 +45,9 @@ class MainActivity : ComponentActivity() {
                     } else {
                         shortcutRoute(shortcutCard)
                     }
+                // The start route already opens the card; the pending id must
+                // not trigger a second navigation from the composable.
+                container.pendingShortcutCard.value = null
                 ready = true
             }
         } else {

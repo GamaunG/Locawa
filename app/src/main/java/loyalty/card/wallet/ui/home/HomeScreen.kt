@@ -1,5 +1,6 @@
 package loyalty.card.wallet.ui.home
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
@@ -61,7 +62,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import loyalty.card.wallet.AppContainer
@@ -124,6 +129,8 @@ fun HomeScreen(
     val gridState = rememberLazyGridState()
     var showGenerate by remember { mutableStateOf(false) }
     var editingTitle by remember { mutableStateOf(false) }
+    // Title edits stay in a draft; the wallet is written only when editing is confirmed.
+    var titleDraft by remember(folderId) { mutableStateOf("") }
     var modeMenu by remember { mutableStateOf(false) }
     var listBounds by remember { mutableStateOf<Rect?>(null) }
     val photoActions = rememberPhotoActions(onReady = onPhotoReady)
@@ -141,6 +148,29 @@ fun HomeScreen(
             visible.sortedBy { rank[it.id] ?: Int.MAX_VALUE }
         }
     val folder = if (folderId != null) wallet?.card(folderId) else null
+    val lifecycleOwner = LocalLifecycleOwner.current
+    // The folder was deleted or dissolved elsewhere (e.g. its last card was removed
+    // from the card screen); close once this folder screen becomes active again.
+    LaunchedEffect(folderId, wallet, lifecycleOwner) {
+        if (folderId == null) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val w = wallet
+            if (w != null && w.card(folderId) == null) onBack?.invoke()
+        }
+    }
+
+    fun startTitleEdit() {
+        titleDraft = folder?.name.orEmpty()
+        editingTitle = true
+    }
+
+    fun commitTitle() {
+        editingTitle = false
+        val target = folder ?: return
+        if (titleDraft != target.name) container.applicationScope.launch { container.wallet.renameCard(target.id, titleDraft) }
+    }
+
+    BackHandler(enabled = editingTitle) { editingTitle = false }
     val dragged = dd.draggingId?.let { id -> items.firstOrNull { it.id == id } }
 
     var previewIndex by remember { mutableStateOf<Int?>(null) }
@@ -318,9 +348,11 @@ fun HomeScreen(
 
         val data = container.wallet.state.value ?: return
         val d = data.card(result.draggedId) ?: return
+        // Drops run in the application scope on Main so closing this screen right
+        // after a drop cannot cancel the write, while Compose state stays main-thread bound.
         if (folderId != null && result.overAppBar) {
             pendingHiddenIds = pendingHiddenIds + result.draggedId
-            scope.launch {
+            container.applicationScope.launch(Dispatchers.Main.immediate) {
                 try {
                     container.wallet.moveCard(result.draggedId, null, Int.MAX_VALUE)
                 } finally {
@@ -333,7 +365,7 @@ fun HomeScreen(
         val targetCard = dropFolderTargetId?.let { data.card(it) }
         if (targetCard != null && !d.isFolder && targetCard.isFolder && targetCard.folderId == d.folderId) {
             pendingHiddenIds = pendingHiddenIds + result.draggedId
-            scope.launch {
+            container.applicationScope.launch(Dispatchers.Main.immediate) {
                 try {
                     container.wallet.moveCard(result.draggedId, targetCard.id, Int.MAX_VALUE)
                 } finally {
@@ -344,13 +376,14 @@ fun HomeScreen(
         }
         if (targetCard != null && dropMergeArmed && folderId == null && !d.isFolder && !targetCard.isFolder) {
             pendingHiddenIds = pendingHiddenIds + result.draggedId
-            scope.launch {
-                try {
-                    val created = container.wallet.createFolderFromDrag(result.draggedId, targetCard.id)
-                    if (created != null) snackbar.showSnackbar(context.getString(R.string.folder_created))
-                } finally {
-                    pendingHiddenIds = pendingHiddenIds - result.draggedId
-                }
+            container.applicationScope.launch(Dispatchers.Main.immediate) {
+                val created =
+                    try {
+                        container.wallet.createFolderFromDrag(result.draggedId, targetCard.id)
+                    } finally {
+                        pendingHiddenIds = pendingHiddenIds - result.draggedId
+                    }
+                if (created != null) snackbar.showSnackbar(context.getString(R.string.folder_created))
             }
             return
         }
@@ -364,7 +397,7 @@ fun HomeScreen(
         val order = moveToIndex(current, result.draggedId, targetSlot).map { it.id }
         if (order != current.map { it.id }) {
             pendingOrder = order
-            scope.launch {
+            container.applicationScope.launch(Dispatchers.Main.immediate) {
                 try {
                     container.wallet.reorder(folderId, order)
                 } finally {
@@ -414,14 +447,14 @@ fun HomeScreen(
                         if (editingTitle && folder != null) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 AppTextFieldDone(
-                                    value = folder.name,
-                                    onValueChange = { name -> scope.launch { container.wallet.renameCard(folder.id, name) } },
-                                    onDone = { editingTitle = false },
+                                    value = titleDraft,
+                                    onValueChange = { titleDraft = it },
+                                    onDone = { commitTitle() },
                                     placeholder = stringResource(R.string.folder_default_name),
                                     modifier = Modifier.weight(1f),
                                 )
                                 IconButton(
-                                    onClick = { editingTitle = false },
+                                    onClick = { commitTitle() },
                                 ) { Icon(check, contentDescription = stringResource(R.string.done)) }
                             }
                         } else {
@@ -430,7 +463,7 @@ fun HomeScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = if (folderId != null) Modifier.clickable { editingTitle = true } else Modifier,
+                                modifier = if (folderId != null) Modifier.clickable { startTitleEdit() } else Modifier,
                             )
                         }
                     },
@@ -624,8 +657,8 @@ fun HomeScreen(
             initialColor = DEFAULT_CARD_COLOR,
             onCreate = { name, content, format, color ->
                 showGenerate = false
-                scope.launch {
-                    val id = container.wallet.addCard(name.orEmpty(), color)
+                container.applicationScope.launch {
+                    val id = container.wallet.addCard(name.orEmpty(), color, folderId)
                     container.wallet.addCode(id, content, format.name)
                 }
             },

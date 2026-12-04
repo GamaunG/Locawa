@@ -63,7 +63,7 @@ object Backup {
 
     data class ExportScope(
         val settings: Boolean,
-        /** null = all cards; otherwise these cards plus their parent folders. */
+        /** null = everything; otherwise these cards, their parent folders and everything inside selected folders. */
         val cardIds: Set<Long>?,
     )
 
@@ -110,7 +110,13 @@ object Backup {
                     .filter { it.id in selected && !it.isFolder }
                     .mapNotNull { it.folderId }
                     .toSet()
-            val cardIds = selected + folderIds
+            // Selecting a folder means exporting it with all of its cards.
+            val innerCardIds =
+                data.cards
+                    .filter { !it.isFolder && it.folderId in selected }
+                    .map { it.id }
+                    .toSet()
+            val cardIds = selected + folderIds + innerCardIds
             val photoIds =
                 data.photos
                     .filter { it.cardId in cardIds }
@@ -194,20 +200,26 @@ object Backup {
         val photos = wallet.photos.filter { it.id in photoIds }
         val tempDir = File(context.cacheDir, "import-${System.currentTimeMillis()}").apply { mkdirs() }
         val files = mutableMapOf<String, File>()
-        if (photos.isNotEmpty()) {
-            ZipInputStream(FileInputStream(archive).buffered()).use { zip ->
-                var entry: ZipEntry? = zip.nextEntry
-                while (entry != null) {
-                    val name = entry.name
-                    if (!entry.isDirectory && (name.startsWith(PHOTOS_DIR) || name.startsWith(ORIGINALS_DIR))) {
-                        val target = File(tempDir, name.replace('/', '_'))
-                        target.outputStream().use { zip.copyTo(it) }
-                        files[name] = target
+        try {
+            if (photos.isNotEmpty()) {
+                ZipInputStream(FileInputStream(archive).buffered()).use { zip ->
+                    var entry: ZipEntry? = zip.nextEntry
+                    while (entry != null) {
+                        val name = entry.name
+                        if (!entry.isDirectory && (name.startsWith(PHOTOS_DIR) || name.startsWith(ORIGINALS_DIR))) {
+                            val target = File(tempDir, name.replace('/', '_'))
+                            target.outputStream().use { zip.copyTo(it) }
+                            files[name] = target
+                        }
+                        zip.closeEntry()
+                        entry = zip.nextEntry
                     }
-                    zip.closeEntry()
-                    entry = zip.nextEntry
                 }
             }
+        } catch (e: Exception) {
+            // A damaged archive must not leave extracted files behind.
+            tempDir.deleteRecursively()
+            throw e
         }
         return ImportPayload(settings, cards, codes, photos, files, tempDir)
     }

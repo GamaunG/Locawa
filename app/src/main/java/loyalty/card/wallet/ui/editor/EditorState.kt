@@ -157,7 +157,8 @@ fun foldCropIntoQuad(
     val h = Perspective.homography(qPx) ?: return edit.copy(crop = emptyList())
 
     fun point(u: Float, v: Float): Pair<Float, Float> {
-        val w = h[6] * u + h[7] * v + h[8]
+        // homography() normalizes h[8] to 1 and returns only eight coefficients.
+        val w = h[6] * u + h[7] * v + 1.0
         return (((h[0] * u + h[1] * v + h[2]) / w / width).coerceIn(0.0, 1.0).toFloat()) to
             (((h[3] * u + h[4] * v + h[5]) / w / height).coerceIn(0.0, 1.0).toFloat())
     }

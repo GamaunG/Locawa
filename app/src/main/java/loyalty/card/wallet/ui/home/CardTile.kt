@@ -93,7 +93,7 @@ fun CardTile(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = card.name.ifEmpty { "" },
+                        text = card.name,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = Color.White,

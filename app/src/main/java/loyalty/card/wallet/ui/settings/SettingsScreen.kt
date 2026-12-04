@@ -309,7 +309,13 @@ fun SettingsScreen(
             onDismiss = { pendingImport = null },
             onImported = { count ->
                 pendingImport = null
-                scope.launch { snackbar.showSnackbar(context.resources.getQuantityString(R.plurals.card_imported_count, count, count)) }
+                val message =
+                    if (count == 0) {
+                        context.getString(R.string.backup_import_done)
+                    } else {
+                        context.resources.getQuantityString(R.plurals.card_imported_count, count, count)
+                    }
+                scope.launch { snackbar.showSnackbar(message) }
             },
             onError = {
                 pendingImport = null

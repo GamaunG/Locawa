@@ -16,8 +16,6 @@ class PhotoFiles(
 
     fun file(name: String): File = File(dir, name)
 
-    fun exists(name: String): Boolean = name.isNotBlank() && file(name).exists()
-
     fun delete(name: String) {
         if (name.isNotBlank()) file(name).delete()
     }

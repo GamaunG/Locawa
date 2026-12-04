@@ -69,32 +69,39 @@ fun ExportDialog(
             scope.launch {
                 val ok =
                     withContext(Dispatchers.IO) {
-                        runCatching {
-                            val settings = container.settings.current()
-                            val tmp = File(context.cacheDir, "export.zip")
-                            Backup.export(
-                                appVersion = container.versionName,
-                                out = tmp,
-                                scope = Backup.ExportScope(includeSettings, if (includeCards) selected else emptySet()),
-                                settings =
-                                    loyalty.card.wallet.data.SettingsJson(
-                                        settings.themeMode,
-                                        settings.useSystemColors,
-                                        settings.seedColor,
-                                        settings.paletteStyle,
-                                        settings.specVersion,
-                                        settings.brightnessEnabled,
-                                        settings.brightnessLevel,
-                                        settings.shortcutTarget,
-                                        settings.gridColumns,
-                                        settings.displayMode,
-                                        settings.showCardNames,
-                                    ),
-                                data = container.wallet.awaitLoaded(),
-                                photoFiles = container.wallet.photos,
-                            )
-                            context.contentResolver.openOutputStream(uri)?.use { out -> tmp.inputStream().use { it.copyTo(out) } } != null
-                        }.getOrDefault(false)
+                        val tmp = File(context.cacheDir, "export.zip")
+                        try {
+                            runCatching {
+                                val settings = container.settings.current()
+                                Backup.export(
+                                    appVersion = container.versionName,
+                                    out = tmp,
+                                    scope = Backup.ExportScope(includeSettings, if (includeCards) selected else emptySet()),
+                                    settings =
+                                        loyalty.card.wallet.data.SettingsJson(
+                                            settings.themeMode,
+                                            settings.useSystemColors,
+                                            settings.seedColor,
+                                            settings.paletteStyle,
+                                            settings.specVersion,
+                                            settings.brightnessEnabled,
+                                            settings.brightnessLevel,
+                                            settings.shortcutTarget,
+                                            settings.gridColumns,
+                                            settings.displayMode,
+                                            settings.showCardNames,
+                                        ),
+                                    data = container.wallet.awaitLoaded(),
+                                    photoFiles = container.wallet.photos,
+                                )
+                                context.contentResolver.openOutputStream(uri)?.use { out ->
+                                    tmp.inputStream().use { it.copyTo(out) }
+                                } != null
+                            }.getOrDefault(false)
+                        } finally {
+                            // The archive is a bridge to the chosen document only.
+                            tmp.delete()
+                        }
                     }
                 busy = false
                 if (ok) onExported() else onError()
@@ -200,11 +207,16 @@ fun ImportDialog(
                             withContext(Dispatchers.IO) {
                                 runCatching {
                                     val payload = Backup.read(context, archive, includeSettings, selected)
-                                    val staged = Backup.stagePhotos(payload, container.wallet.photos)
-                                    payload.cleanup()
-                                    container.wallet.insertImported(payload.cards, payload.codes, staged)
-                                    payload.settings?.let { container.settings.applyValues(it) }
-                                    payload.cards.size
+                                    try {
+                                        val staged = Backup.stagePhotos(payload, container.wallet.photos)
+                                        container.wallet.insertImported(payload.cards, payload.codes, staged)
+                                        payload.settings?.let { container.settings.applyValues(it) }
+                                        // Folders are containers, not cards.
+                                        payload.cards.count { !it.isFolder }
+                                    } finally {
+                                        // Extracted files are never needed once the import is over.
+                                        payload.cleanup()
+                                    }
                                 }
                             }
                         cleanup()
@@ -239,11 +251,15 @@ fun ImportDialog(
                 )
                 LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
                     items(info.cards, key = { it.id }) { card ->
+                        // Ticking a folder ticks its cards as well; an empty folder is not imported.
+                        val withChildren = if (card.isFolder) info.cards.filter { it.folderId == card.id }.map { it.id } else emptyList()
                         CheckRow(
                             card.label(),
                             card.id in selected,
                             !busy,
-                        ) { on -> selected = if (on) selected + card.id else selected - card.id }
+                        ) { on ->
+                            selected = if (on) selected + withChildren + card.id else selected - withChildren - card.id
+                        }
                     }
                 }
             }

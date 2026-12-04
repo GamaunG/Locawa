@@ -6,12 +6,7 @@
     <string name="ok">ОК</string>
     <string name="save">Сохранить</string>
     <string name="delete">Удалить</string>
-    <string name="edit">Изменить</string>
     <string name="done">Готово</string>
-    <string name="rename">Переименовать</string>
-    <string name="add">Добавить</string>
-    <string name="close">Закрыть</string>
-    <string name="retry">Повторить</string>
     <string name="unnamed">Без имени</string>
 
     <!-- Tooltips -->
@@ -23,8 +18,6 @@
     <string name="tooltip_reset">Сбросить</string>
     <string name="tooltip_rotate_left">Повернуть влево</string>
     <string name="tooltip_rotate_right">Повернуть вправо</string>
-    <string name="tooltip_close">Закрыть</string>
-    <string name="tooltip_open_folder">Открыть папку</string>
 
     <!-- Home -->
     <string name="view_mode_list">Список</string>
@@ -36,11 +29,9 @@
     <string name="add_pick_file">Выбрать файл</string>
     <string name="add_generate">Сгенерировать</string>
     <string name="folder_default_name">Папка</string>
-    <string name="folder_title">Папка</string>
     <string name="remove_from_folder">Вынести из папки</string>
     <string name="folder_created">Папка создана</string>
     <string name="card_not_found">Карта не найдена</string>
-    <string name="card_deleted">Карта удалена</string>
     <plurals name="card_count">
         <item quantity="one">%d карта</item>
         <item quantity="few">%d карты</item>
@@ -66,6 +57,7 @@
     <string name="code_problem_length">Недопустимая длина для этого формата</string>
     <string name="code_problem_even">Требуется чётное количество цифр</string>
     <string name="code_problem_charset">Недопустимые символы для этого формата</string>
+    <string name="code_problem_check_digit">Неверная контрольная цифра</string>
 
     <!-- Card screen -->
     <string name="card_title">Карта</string>
@@ -88,8 +80,6 @@
     <string name="code_make_main">Установить основным</string>
     <string name="code_delete">Удалить код</string>
     <string name="code_delete_message">Удалить этот код?</string>
-    <string name="code_text_label">Текст кода</string>
-    <string name="code_format_label">Формат</string>
 
     <!-- Photo editor -->
     <string name="editor_title">Изменение фото</string>
@@ -98,17 +88,13 @@
     <string name="editor_bg_color">Цвет</string>
     <string name="editor_bg_auto">Авто</string>
     <string name="editor_bg_blur">Размытие</string>
-    <string name="editor_blur_method">Тип размытия</string>
     <string name="editor_blur_scaled">Мягкое</string>
     <string name="editor_blur_edges">Растяжение краёв</string>
     <string name="editor_blur_strength">Сила размытия</string>
     <string name="editor_quality">Качество изображения</string>
     <string name="editor_estimated_size">Примерный размер %s</string>
-    <string name="editor_reset">Сбросить</string>
-    <string name="editor_rotate">Повернуть</string>
     <string name="editor_codes_found">Найденные на фото коды</string>
     <string name="editor_no_codes">На фото коды не найдены</string>
-    <string name="editor_scanning">Сканирование…</string>
     <string name="editor_save">Сохранить</string>
     <string name="editor_saving">Сохранение</string>
     <string name="editor_load_failed">Не удалось загрузить изображение</string>
@@ -160,7 +146,6 @@
     <string name="backup_failed">Операция не выполнена</string>
     <string name="backup_invalid">Этот архив не поддерживается</string>
     <string name="backup_newer_schema">Архив создан более новой версией приложения</string>
-    <string name="backup_missing_photos">В архиве отсутствуют некоторые файлы фото</string>
 
     <!-- About -->
     <string name="about_title">О приложении</string>

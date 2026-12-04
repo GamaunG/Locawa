@@ -64,6 +64,7 @@ fun codeProblemText(problem: CodeProblem?): String? =
         CodeProblem.LENGTH -> stringResource(R.string.code_problem_length)
         CodeProblem.EVEN_DIGITS -> stringResource(R.string.code_problem_even)
         CodeProblem.CHARSET -> stringResource(R.string.code_problem_charset)
+        CodeProblem.CHECK_DIGIT -> stringResource(R.string.code_problem_check_digit)
     }
 
 /** Dialog for a manually entered code; optionally names a new card and picks its color. */

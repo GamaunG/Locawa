@@ -33,14 +33,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -111,17 +109,18 @@ private enum class EditorTab {
 fun PhotoEditorScreen(
     container: AppContainer,
     cardId: Long,
+    folderId: Long?,
     onDone: () -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
 
     // ---- Source loading ----
+    // Bitmaps are released by garbage collection: background renders may still
+    // read them after this screen is disposed, so recycling by hand would race.
     var source by remember { mutableStateOf<Bitmap?>(null) }
-    val retired = remember { mutableListOf<Bitmap>() }
     var state by remember { mutableStateOf<EditorState?>(null) }
     var photoId by remember { mutableStateOf<Long?>(null) }
     var initialEdit by remember { mutableStateOf(PhotoEdit()) }
@@ -135,13 +134,6 @@ fun PhotoEditorScreen(
     var cornerDrag by remember { mutableStateOf<CornerDrag?>(null) }
     var rootPosition by remember { mutableStateOf(Offset.Zero) }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            retired.forEach { it.recycle() }
-            source?.recycle()
-        }
-    }
-
     LaunchedEffect(Unit) {
         val src = container.pendingEditorSource
         container.pendingEditorSource = null
@@ -150,7 +142,14 @@ fun PhotoEditorScreen(
             withContext(Dispatchers.IO) {
                 when (src) {
                     is EditorSource.NewPhoto -> {
-                        BitmapIo.decodeScaled(src.file, CardComposer.ORIGINAL_MAX_EDGE)?.let { bmp ->
+                        // The cached copy is consumed here; it must not outlive the decode.
+                        val decoded =
+                            try {
+                                BitmapIo.decodeScaled(src.file, CardComposer.ORIGINAL_MAX_EDGE)
+                            } finally {
+                                src.file.delete()
+                            }
+                        decoded?.let { bmp ->
                             detected = withContext(Dispatchers.Default) { runCatching { CardDetector.detect(bmp) }.getOrNull() }
                             bmp to PhotoEdit(quad = detected?.toList().orEmpty())
                         }
@@ -208,9 +207,7 @@ fun PhotoEditorScreen(
         val s = source ?: return
         val cur = state ?: return
         val q = cur.rotatedGeometry(clockwise)
-        val rotated = rotateBitmap(s, if (clockwise) 90f else -90f)
-        if (rotated !== s) retired.add(s)
-        source = rotated
+        source = rotateBitmap(s, if (clockwise) 90f else -90f)
         cur.applyRotated(q)
         rotationTurns += if (clockwise) 1 else -1
     }
@@ -222,9 +219,7 @@ fun PhotoEditorScreen(
         val turns = ((rotationTurns % 4) + 4) % 4
         if (turns != 0) {
             val s = source ?: return
-            val rotated = rotateBitmap(s, -turns * 90f)
-            if (rotated !== s) retired.add(s)
-            source = rotated
+            source = rotateBitmap(s, -turns * 90f)
             rotationTurns = 0
         }
         val detected = detectedQuad
@@ -255,35 +250,60 @@ fun PhotoEditorScreen(
         val q = st.quality
         if (saving) return
         saving = true
-        scope.launch {
+        // Starts and resumes on Main for state updates and navigation; heavy work stays on IO.
+        container.applicationScope.launch(Dispatchers.Main.immediate) {
             val ok =
                 withContext(Dispatchers.IO) {
-                    runCatching {
-                        val corrected = CardComposer.correct(s, e, CardComposer.OUTPUT_WIDTH)
-                        val baked = CardComposer.compose(corrected, e.background, CardComposer.OUTPUT_WIDTH, CardComposer.OUTPUT_HEIGHT)
-                        if (corrected !== s && corrected !== baked) corrected.recycle()
-                        val files = container.wallet.photos
-                        val bakedName = files.newName()
-                        val originalName = files.newName()
-                        BitmapIo.writeJpeg(baked, q, files.file(bakedName))
-                        baked.recycle()
-                        BitmapIo.writeJpeg(s, q, files.file(originalName))
-                        val target =
-                            if (cardId < 0) {
-                                container.wallet.addCard("", DEFAULT_CARD_COLOR)
-                            } else {
-                                cardId
+                    var createdCardId: Long? = null
+                    val files = container.wallet.photos
+                    val names = files.newName() to files.newName()
+                    var wroteFiles = false
+                    val result =
+                        runCatching {
+                            val corrected = CardComposer.correct(s, e, CardComposer.OUTPUT_WIDTH)
+                            val baked =
+                                try {
+                                    CardComposer.compose(
+                                        corrected,
+                                        e.background,
+                                        CardComposer.OUTPUT_WIDTH,
+                                        CardComposer.OUTPUT_HEIGHT,
+                                    )
+                                } finally {
+                                    if (corrected !== s) corrected.recycle()
+                                }
+                            wroteFiles = true
+                            try {
+                                BitmapIo.writeJpeg(baked, q, files.file(names.first))
+                            } finally {
+                                if (baked !== s) baked.recycle()
                             }
-                        container.wallet.savePhoto(
-                            target,
-                            photoId,
-                            bakedName,
-                            originalName,
-                            e,
-                            selectedCodes.map { it.content to it.format.name },
-                        )
-                        true
-                    }.getOrDefault(false)
+                            BitmapIo.writeJpeg(s, q, files.file(names.second))
+                            val target =
+                                if (cardId < 0) {
+                                    container.wallet.addCard("", DEFAULT_CARD_COLOR, folderId).also { createdCardId = it }
+                                } else {
+                                    cardId
+                                }
+                            container.wallet.savePhoto(
+                                target,
+                                photoId,
+                                names.first,
+                                names.second,
+                                e,
+                                selectedCodes.map { it.content to it.format.name },
+                            )
+                            true
+                        }
+                    if (result.isFailure) {
+                        // Nothing half-made may remain: a card without its photo is useless.
+                        if (wroteFiles) {
+                            files.delete(names.first)
+                            files.delete(names.second)
+                        }
+                        createdCardId?.let { container.wallet.deleteCard(it) }
+                    }
+                    result.getOrDefault(false)
                 }
             saving = false
             showSaveDialog = false

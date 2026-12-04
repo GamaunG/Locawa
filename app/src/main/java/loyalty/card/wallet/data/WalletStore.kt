@@ -54,7 +54,10 @@ class WalletStore(
         val fromBackup = readData(backupFile)
         if (fromBackup != null) {
             Log.w(TAG, "Main data file unreadable, restored from backup")
-            writeAtomically(dataFile, json.encodeToString(WalletData.serializer(), fromBackup))
+            // The in-memory copy is usable even if the disk is full right now;
+            // the next successful update rewrites the main file anyway.
+            runCatching { writeAtomically(dataFile, json.encodeToString(WalletData.serializer(), fromBackup)) }
+                .onFailure { Log.e(TAG, "Could not restore the main data file", it) }
             return fromBackup
         }
         return WalletData()
@@ -106,11 +109,11 @@ class WalletStore(
         if (removed.isNotEmpty()) withContext(Dispatchers.IO) { removed.forEach(photos::delete) }
     }
 
-    private fun List<Card>.renumbered(): List<Card> = mapIndexed { i, c -> c.copy(sortIndex = i) }
+    /** Rewrites positions so the list is numbered 0..n-1 in its current order. */
+    private fun <T> List<T>.renumbered(index: (T, Int) -> T): List<T> = mapIndexed { i, item -> index(item, i) }
 
-    private fun MutableMap<Long, Card>.replaceCards(cards: List<Card>) {
-        cards.forEach { c -> this[c.id] = c }
-    }
+    /** Next free position of a list that may contain gaps. */
+    private fun nextIndex(items: List<Card>): Int = (items.maxOfOrNull { it.sortIndex } ?: -1) + 1
 
     // ---- Cards ----
 
@@ -122,6 +125,8 @@ class WalletStore(
         var id = 0L
         update {
             id = it.nextId
+            // A folder that vanished meanwhile must not orphan the new card.
+            val parent = folderId?.takeIf { fid -> it.card(fid)?.isFolder == true }
             it.copy(
                 nextId = id + 1,
                 cards =
@@ -130,8 +135,8 @@ class WalletStore(
                             id = id,
                             name = name,
                             color = color,
-                            folderId = folderId,
-                            sortIndex = it.cardsIn(folderId).size,
+                            folderId = parent,
+                            sortIndex = nextIndex(it.itemsIn(parent)),
                             createdAt = System.currentTimeMillis(),
                         ),
             )
@@ -149,17 +154,64 @@ class WalletStore(
         color: Long,
     ) = update { d -> d.copy(cards = d.cards.map { if (it.id == id) it.copy(color = color) else it }) }
 
-    suspend fun deleteCard(id: Long) =
+    /**
+     * Deletes a card, or a folder together with everything inside it. When the
+     * card leaves its folder with at most one card remaining, that folder is
+     * dissolved the same way [moveCard] does and its last card returns to the
+     * root at the folder's position. The dissolved folder id is returned.
+     */
+    suspend fun deleteCard(id: Long): Long? {
+        var dissolved: Long? = null
         updateAndClean { d ->
             val card = d.card(id) ?: return@updateAndClean d
-            val removed =
-                if (card.isFolder) setOf(id) + d.cards.filter { it.folderId == id }.map { it.id } else setOf(id)
+            if (card.isFolder) {
+                val removed = setOf(id) + d.cards.filter { it.folderId == id }.map { it.id }
+                val withoutFolder =
+                    d.copy(
+                        cards = d.cards.filter { it.id !in removed },
+                        codes = d.codes.filter { it.cardId !in removed },
+                        photos = d.photos.filter { it.cardId !in removed },
+                    )
+                return@updateAndClean withoutFolder
+            }
+            val byId = d.cards.associateBy { it.id }.toMutableMap()
+            byId.remove(id)
+            if (card.folderId != null) dissolved = dissolveFolder(byId, card.folderId, excludedId = id)
             d.copy(
-                cards = d.cards.filter { it.id !in removed },
-                codes = d.codes.filter { it.cardId !in removed },
-                photos = d.photos.filter { it.cardId !in removed },
+                cards = byId.values.toList(),
+                codes = d.codes.filter { it.cardId != id },
+                photos = d.photos.filter { it.cardId != id },
             )
         }
+        return dissolved
+    }
+
+    /**
+     * Removes a folder that holds at most one card (besides [excludedId]) and puts
+     * that card back into the root where the folder was. Root indexes are
+     * recomputed because folders and root cards share one order. Returns the
+     * dissolved folder id, or null when the folder still has enough cards.
+     */
+    private fun dissolveFolder(
+        byId: MutableMap<Long, Card>,
+        folderId: Long,
+        excludedId: Long?,
+    ): Long? {
+        val remaining = byId.values.filter { !it.isFolder && it.folderId == folderId && it.id != excludedId }
+        if (remaining.size > 1) return null
+        val folder = byId[folderId] ?: return null
+        byId.remove(folderId)
+        val root =
+            byId.values
+                .filter { it.isFolder || it.folderId == null }
+                .sortedBy { it.sortIndex }
+                .toMutableList()
+        if (remaining.size == 1) {
+            root.add(folder.sortIndex.coerceIn(0, root.size), remaining[0].copy(folderId = null))
+        }
+        root.renumbered { c, i -> c.copy(sortIndex = i) }.forEach { byId[it.id] = it }
+        return folderId
+    }
 
     /** Rewrites sortIndex of all items in [parentId] to follow [orderedIds]. */
     suspend fun reorder(
@@ -190,25 +242,22 @@ class WalletStore(
         updateAndClean { d ->
             val card = d.card(cardId) ?: return@updateAndClean d
             if (card.isFolder || card.folderId == targetFolderId) return@updateAndClean d
-            val sourceFolder = card.folderId
+            val sourceFolderId = card.folderId
             val byId = d.cards.associateBy { it.id }.toMutableMap()
-            val source = d.cards.filter { !it.isFolder && it.id != cardId && it.folderId == sourceFolder }
-            val target =
-                d.cards.filter { !it.isFolder && it.id != cardId && it.folderId == targetFolderId }.toMutableList()
-            target.add(targetIndex.coerceIn(0, target.size), card.copy(folderId = targetFolderId))
-            byId.replaceCards(source.renumbered())
-            byId.replaceCards(target.renumbered())
-            if (sourceFolder != null && source.size <= 1) {
-                val folder = byId.getValue(sourceFolder)
-                val root =
-                    byId.values
-                        .filter { (it.isFolder || it.folderId == null) && it.id != sourceFolder && it.id != cardId }
-                        .sortedBy { it.sortIndex }
-                        .toMutableList()
-                if (source.size == 1) root.add(folder.sortIndex.coerceIn(0, root.size), source[0].copy(folderId = null))
-                root.renumbered().forEach { byId[it.id] = it }
-                byId.remove(sourceFolder)
-                dissolved = sourceFolder
+            val moved = card.copy(folderId = targetFolderId)
+            byId[cardId] = moved
+
+            // Root lists mix folders and cards in one index space, so both lists
+            // are taken from itemsIn() and renumbered as a whole.
+            val target = d.itemsIn(targetFolderId).filter { it.id != cardId }.toMutableList()
+            target.add(targetIndex.coerceIn(0, target.size), moved)
+            target.renumbered { c, i -> c.copy(sortIndex = i) }.forEach { byId[it.id] = it }
+
+            val source = d.itemsIn(sourceFolderId).filter { it.id != cardId }
+            if (sourceFolderId != null && source.size <= 1) {
+                dissolved = dissolveFolder(byId, sourceFolderId, excludedId = cardId)
+            } else {
+                source.renumbered { c, i -> c.copy(sortIndex = i) }.forEach { byId[it.id] = it }
             }
             d.copy(cards = byId.values.toList())
         }
@@ -263,6 +312,7 @@ class WalletStore(
         var id = 0L
         update { d ->
             id = d.nextId
+            val own = d.codes.filter { it.cardId == cardId }
             d.copy(
                 nextId = id + 1,
                 codes =
@@ -272,7 +322,7 @@ class WalletStore(
                             cardId = cardId,
                             content = content,
                             format = format,
-                            sortIndex = d.codes.count { it.cardId == cardId },
+                            sortIndex = (own.maxOfOrNull { it.sortIndex } ?: -1) + 1,
                             createdAt = System.currentTimeMillis(),
                         ),
             )
@@ -286,7 +336,12 @@ class WalletStore(
         format: String,
     ) = update { d -> d.copy(codes = d.codes.map { if (it.id == id) it.copy(content = content, format = format) else it }) }
 
-    suspend fun deleteCode(id: Long) = update { d -> d.copy(codes = d.codes.filter { it.id != id }) }
+    suspend fun deleteCode(id: Long) =
+        update { d ->
+            val code = d.codes.firstOrNull { it.id == id } ?: return@update d
+            val rest = d.codes.filter { it.cardId == code.cardId && it.id != id }.renumbered { c, i -> c.copy(sortIndex = i) }
+            d.copy(codes = d.codes.filter { it.cardId != code.cardId } + rest)
+        }
 
     suspend fun reorderCodes(
         cardId: Long,
@@ -315,6 +370,7 @@ class WalletStore(
         updateAndClean { d ->
             val now = System.currentTimeMillis()
             val existing = d.photos.firstOrNull { it.id == photoId }
+            val ownPhotos = d.photos.filter { it.cardId == cardId }
             val oldCodes = d.codes.filter { it.cardId == cardId }.sortedBy { it.sortIndex }
             val firstOld =
                 if (existing == null) {
@@ -336,7 +392,7 @@ class WalletStore(
                     )
                 }
             val split = firstOld.coerceIn(0, kept.size)
-            val ordered = (kept.subList(0, split) + newCodes + kept.subList(split, kept.size)).renumberedCodes()
+            val ordered = (kept.subList(0, split) + newCodes + kept.subList(split, kept.size)).renumbered { c, i -> c.copy(sortIndex = i) }
             val otherCodes = d.codes.filter { it.cardId != cardId }
             val nextId = d.nextId + newCodes.size
             id = existing?.id ?: nextId
@@ -347,7 +403,7 @@ class WalletStore(
                     file = file,
                     original = original,
                     edit = edit,
-                    sortIndex = existing?.sortIndex ?: d.photos.count { it.cardId == cardId },
+                    sortIndex = existing?.sortIndex ?: (ownPhotos.maxOfOrNull { it.sortIndex } ?: -1) + 1,
                     createdAt = existing?.createdAt ?: now,
                 )
             d.copy(
@@ -359,10 +415,15 @@ class WalletStore(
         return id
     }
 
-    private fun List<Code>.renumberedCodes(): List<Code> = mapIndexed { i, c -> c.copy(sortIndex = i) }
-
     suspend fun deletePhoto(id: Long) =
-        updateAndClean { d -> d.copy(photos = d.photos.filter { it.id != id }, codes = d.codes.filter { it.photoId != id }) }
+        updateAndClean { d ->
+            val photo = d.photos.firstOrNull { it.id == id } ?: return@updateAndClean d
+            val rest = d.photos.filter { it.cardId == photo.cardId && it.id != id }.renumbered { p, i -> p.copy(sortIndex = i) }
+            d.copy(
+                photos = d.photos.filter { it.cardId != photo.cardId } + rest,
+                codes = d.codes.filter { it.photoId != id },
+            )
+        }
 
     suspend fun reorderPhotos(
         cardId: Long,
@@ -385,6 +446,7 @@ class WalletStore(
         codes: List<Code>,
         photos: List<Photo>,
     ) {
+        if (cards.isEmpty()) return
         update { d ->
             val cardIdMap = mutableMapOf<Long, Long>()
             val photoIdMap = mutableMapOf<Long, Long>()
@@ -395,35 +457,44 @@ class WalletStore(
                     cardIdMap[c.id] = nid
                     c.copy(id = nid, folderId = c.folderId?.let { cardIdMap[it] })
                 }
-            val rootCount = d.itemsIn(null).count { !it.isFolder }
-            val folderCount = d.itemsIn(null).count { it.isFolder }
+            // A folder whose cards were not selected would be imported empty; skip it.
+            val keptCards = newCards.filter { c -> !c.isFolder || newCards.any { !it.isFolder && it.folderId == c.id } }
+            val rootBase = nextIndex(d.itemsIn(null))
+            var rootIndex = rootBase
+            val positioned =
+                keptCards
+                    .sortedBy { it.sortIndex }
+                    .map { c ->
+                        when {
+                            c.folderId != null -> c
+                            // Folders and cards share the root order: number them in sequence.
+                            else -> c.copy(sortIndex = rootIndex++)
+                        }
+                    }
+            // Cards inside imported folders keep their relative order, numbered from zero.
+            val inFolders = positioned.filter { it.folderId != null }.groupBy { it.folderId }
+            val renumbered =
+                positioned.map { c ->
+                    val group = inFolders[c.folderId] ?: return@map c
+                    c.copy(sortIndex = group.indexOfFirst { it.id == c.id })
+                }
             val newPhotos =
-                photos.map { p ->
+                photos.filter { it.cardId in cardIdMap }.map { p ->
                     val nid = next++
                     photoIdMap[p.id] = nid
                     val cardId = cardIdMap.getValue(p.cardId)
-                    p.copy(id = nid, cardId = cardId, sortIndex = d.photos.count { it.cardId == cardId } + p.sortIndex)
+                    p.copy(id = nid, cardId = cardId, sortIndex = p.sortIndex)
                 }
             val newCodes =
-                codes.map { c ->
+                codes.filter { it.cardId in cardIdMap }.map { c ->
                     val nid = next++
-                    val cardId = cardIdMap.getValue(c.cardId)
                     c.copy(
                         id = nid,
-                        cardId = cardId,
+                        cardId = cardIdMap.getValue(c.cardId),
                         photoId = c.photoId?.let { photoIdMap[it] },
-                        sortIndex = d.codes.count { it.cardId == cardId } + c.sortIndex,
                     )
                 }
-            val positioned =
-                newCards.map { c ->
-                    when {
-                        c.isFolder -> c.copy(sortIndex = folderCount + c.sortIndex)
-                        c.folderId == null -> c.copy(sortIndex = rootCount + c.sortIndex)
-                        else -> c
-                    }
-                }
-            d.copy(nextId = next, cards = d.cards + positioned, codes = d.codes + newCodes, photos = d.photos + newPhotos)
+            d.copy(nextId = next, cards = d.cards + renumbered, codes = d.codes + newCodes, photos = d.photos + newPhotos)
         }
     }
 
