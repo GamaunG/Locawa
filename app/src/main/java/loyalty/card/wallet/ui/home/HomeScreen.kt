@@ -1,7 +1,9 @@
 package loyalty.card.wallet.ui.home
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,22 +14,25 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
@@ -41,13 +46,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.Layout
@@ -61,7 +72,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -77,11 +90,16 @@ import loyalty.card.wallet.data.DEFAULT_CARD_COLOR
 import loyalty.card.wallet.data.DisplayMode
 import loyalty.card.wallet.data.Photo
 import loyalty.card.wallet.data.PhotoFiles
+import loyalty.card.wallet.ui.components.AppDialog
 import loyalty.card.wallet.ui.components.AppDropdownMenu
 import loyalty.card.wallet.ui.components.AppDropdownMenuItem
 import loyalty.card.wallet.ui.components.AppSnackbarHost
 import loyalty.card.wallet.ui.components.AppTextFieldDone
+import loyalty.card.wallet.ui.components.ConfirmDestructiveDialog
+import loyalty.card.wallet.ui.components.DialogButton
+import loyalty.card.wallet.ui.components.EditableAppBarTitle
 import loyalty.card.wallet.ui.components.TooltipIconButton
+import loyalty.card.wallet.ui.components.rememberEditableTitleState
 import loyalty.card.wallet.ui.dnd.DragDropState
 import loyalty.card.wallet.ui.dnd.DragResult
 import loyalty.card.wallet.ui.dnd.dragDropItem
@@ -89,8 +107,11 @@ import loyalty.card.wallet.ui.dnd.dragDropRoot
 import loyalty.card.wallet.ui.dnd.movedBeyond
 import loyalty.card.wallet.ui.dnd.rememberDragDropState
 import loyalty.card.wallet.ui.icons.arrow_back
-import loyalty.card.wallet.ui.icons.check
+import loyalty.card.wallet.ui.icons.create_new_folder
 import loyalty.card.wallet.ui.icons.credit_card_heart
+import loyalty.card.wallet.ui.icons.delete
+import loyalty.card.wallet.ui.icons.drive_file_move
+import loyalty.card.wallet.ui.icons.folder_off
 import loyalty.card.wallet.ui.icons.grid_view
 import loyalty.card.wallet.ui.icons.image
 import loyalty.card.wallet.ui.icons.photo_camera
@@ -129,12 +150,22 @@ fun HomeScreen(
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
     var showGenerate by remember { mutableStateOf(false) }
-    var editingTitle by remember { mutableStateOf(false) }
-    // Title edits stay in a draft; the wallet is written only when editing is confirmed.
-    var titleDraft by remember(folderId) { mutableStateOf("") }
     var modeMenu by remember { mutableStateOf(false) }
     var listBounds by remember { mutableStateOf<Rect?>(null) }
     val photoActions = rememberPhotoActions(onReady = onPhotoReady)
+
+    var selectedIds by remember(folderId) { mutableStateOf<Set<Long>>(emptySet()) }
+    var confirmDeleteSelected by remember { mutableStateOf(false) }
+    var showCreateFolder by remember { mutableStateOf(false) }
+    var showMoveToFolder by remember { mutableStateOf(false) }
+    var leftFolder by remember(folderId) { mutableStateOf(false) }
+
+    fun leaveFolderOnce() {
+        if (!leftFolder) {
+            leftFolder = true
+            onBack?.invoke()
+        }
+    }
 
     // Optimistic state bridges the gap between drop and disk persistence so items never flash back.
     var pendingOrder by remember(folderId) { mutableStateOf<List<Long>?>(null) }
@@ -148,6 +179,18 @@ fun HomeScreen(
             val rank = order.withIndex().associate { it.value to it.index }
             visible.sortedBy { rank[it.id] ?: Int.MAX_VALUE }
         }
+
+    LaunchedEffect(rawItems) {
+        if (selectedIds.isNotEmpty()) {
+            val valid = rawItems.map { it.id }.toSet()
+            val filtered = selectedIds.intersect(valid)
+            if (filtered != selectedIds) selectedIds = filtered
+        }
+    }
+
+    val inSelectionMode = selectedIds.isNotEmpty()
+    BackHandler(enabled = inSelectionMode) { selectedIds = emptySet() }
+
     // Pre-index covers and folder collages once per wallet change so drag/scroll frames avoid O(N) filtering and sorting.
     val coversByCard =
         remember(wallet) {
@@ -164,7 +207,7 @@ fun HomeScreen(
                 .groupBy { it.folderId!! }
                 .mapValues { (_, list) ->
                     val sorted = list.sortedBy { it.sortIndex }
-                    sorted.size to sorted.take(4).map { coversByCard[it.id] }
+                    sorted.size to sorted.take(4).map { FolderCardPreview(it, coversByCard[it.id]) }
                 }
         }
     val folder = if (folderId != null) wallet?.card(folderId) else null
@@ -175,22 +218,18 @@ fun HomeScreen(
         if (folderId == null) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             val w = wallet
-            if (w != null && w.card(folderId) == null) onBack?.invoke()
+            if (w != null && w.card(folderId) == null) leaveFolderOnce()
         }
     }
 
-    fun startTitleEdit() {
-        titleDraft = folder?.name.orEmpty()
-        editingTitle = true
-    }
+    val titleEdit =
+        rememberEditableTitleState(folderId) { newName ->
+            val target = folder ?: return@rememberEditableTitleState
+            if (newName != target.name) {
+                container.applicationScope.launch { container.wallet.renameCard(target.id, newName) }
+            }
+        }
 
-    fun commitTitle() {
-        editingTitle = false
-        val target = folder ?: return
-        if (titleDraft != target.name) container.applicationScope.launch { container.wallet.renameCard(target.id, titleDraft) }
-    }
-
-    BackHandler(enabled = editingTitle) { editingTitle = false }
     val dragged = dd.draggingId?.let { id -> items.firstOrNull { it.id == id } }
 
     var previewIndex by remember { mutableStateOf<Int?>(null) }
@@ -229,13 +268,16 @@ fun HomeScreen(
             previewIndex = origIndex
             return
         }
+        // Derive the visual order directly from curPreview so back-to-back events
+        // before recomposition never read a stale list.
+        val curDisplayed = moveToIndex(items, draggedId, curPreview)
         val activeSlot =
-            folderTargetId?.let { fid -> displayed.indexOfFirst { it.id == fid }.takeIf { it >= 0 } } ?: curPreview
+            folderTargetId?.let { fid -> curDisplayed.indexOfFirst { it.id == fid }.takeIf { it >= 0 } } ?: curPreview
         val hitSlot = dd.slotAt(dd.dragCenter, activeSlot) ?: return
-        if (hitSlot !in displayed.indices) return
-        val targetItem = displayed[hitSlot]
+        if (hitSlot !in curDisplayed.indices) return
+        val targetItem = curDisplayed[hitSlot]
 
-        if (hitSlot == curPreview) {
+        if (hitSlot == curPreview || targetItem.id == draggedId) {
             folderTargetId = null
             mergeArmed = false
             edgeHoverSlot = null
@@ -251,15 +293,8 @@ fun HomeScreen(
             return
         }
 
-        // Hovering over an existing folder keeps the folder stationary and arms drop-into-folder.
-        if (targetItem.isFolder) {
-            folderTargetId = targetItem.id
-            mergeArmed = true
-            edgeHoverSlot = null
-            return
-        }
-
-        // Root card over another card: center holds for folder merge; far side or edge dwell reorders live.
+        // Root card over another card or folder: center holds for folder merge/drop;
+        // far side or edge dwell slides the target out of the way to reorder.
         val hitRect = dd.slotRects[hitSlot] ?: return
         val mergeRect = insetRect(hitRect, MERGE_INSET_FRACTION)
         val p = dd.dragCenter
@@ -267,7 +302,7 @@ fun HomeScreen(
             edgeHoverSlot = null
             if (folderTargetId != targetItem.id) {
                 folderTargetId = targetItem.id
-                mergeArmed = false
+                mergeArmed = targetItem.isFolder
             }
             return
         }
@@ -291,10 +326,12 @@ fun HomeScreen(
         }
     }
 
+    val currentEvaluateTarget by rememberUpdatedState(::evaluateTarget)
+
     LaunchedEffect(dd.draggingId) {
         if (dd.draggingId == null) return@LaunchedEffect
         snapshotFlow { Triple(dd.dragCenter, dd.overAppBar, dd.slotRects.size) }
-            .collect { evaluateTarget() }
+            .collect { currentEvaluateTarget() }
     }
 
     // Folder merge: hovering steadily inside the target card's center arms merge mode; releasing creates the folder.
@@ -305,7 +342,9 @@ fun HomeScreen(
         val w = wallet ?: return@LaunchedEffect
         val d = w.card(draggedId) ?: return@LaunchedEffect
         val t = w.card(targetId) ?: return@LaunchedEffect
-        if (folderId != null || d.isFolder || t.isFolder || dd.overAppBar || mergeArmed) return@LaunchedEffect
+        if (folderId != null || targetId == draggedId || d.isFolder || t.isFolder || dd.overAppBar || mergeArmed) {
+            return@LaunchedEffect
+        }
         var anchor = dd.dragCenter
         var lastMoveMs = System.currentTimeMillis()
         while (dd.draggingId == draggedId && folderTargetId == targetId && !mergeArmed) {
@@ -354,12 +393,17 @@ fun HomeScreen(
                     val scrolled = state.scrollBy(delta)
                     if (scrolled != 0f) {
                         dd.shiftSlots(Offset(0f, -scrolled))
-                        evaluateTarget()
+                        currentEvaluateTarget()
                     }
                 }
             }
             delay(16)
         }
+    }
+
+    val overAppBar = folderId != null && dd.isActive && dd.overAppBar
+    LaunchedEffect(overAppBar) {
+        if (overAppBar) hapticTick(haptics)
     }
 
     fun handleDrop(result: DragResult<Long>) {
@@ -369,6 +413,11 @@ fun HomeScreen(
         val dropFolderTargetId = folderTargetId
         val dropMergeArmed = mergeArmed
         clearDragUiState()
+
+        if (!result.moved) {
+            selectedIds = setOf(result.draggedId)
+            return
+        }
 
         val data = container.wallet.state.value ?: return
         val d = data.card(result.draggedId) ?: return
@@ -383,10 +432,10 @@ fun HomeScreen(
                     pendingHiddenIds = pendingHiddenIds - result.draggedId
                 }
             }
-            onBack?.invoke()
+            leaveFolderOnce()
             return
         }
-        val targetCard = dropFolderTargetId?.let { data.card(it) }
+        val targetCard = dropFolderTargetId?.let { data.card(it) }?.takeIf { it.id != d.id }
         if (targetCard != null && !d.isFolder && targetCard.isFolder && targetCard.folderId == d.folderId) {
             pendingHiddenIds = pendingHiddenIds + result.draggedId
             container.applicationScope.launch(Dispatchers.Main.immediate) {
@@ -414,7 +463,9 @@ fun HomeScreen(
         val current = data.itemsIn(folderId)
         val targetSlot =
             if (targetCard != null) {
-                displayed.indexOfFirst { it.id == targetCard.id }.takeIf { it >= 0 }
+                moveToIndex(items, result.draggedId, dropPreviewIndex)
+                    .indexOfFirst { it.id == targetCard.id }
+                    .takeIf { it >= 0 }
             } else {
                 dropPreviewIndex
             }
@@ -439,189 +490,251 @@ fun HomeScreen(
         }
     }
 
-    val draggingOverAppBar = folderId != null && dd.isActive
+    val selectedItems = items.filter { it.id in selectedIds }
+    val allSelectedCards = selectedItems.isNotEmpty() && selectedItems.all { !it.isFolder }
+    val allSelectedFolders = selectedItems.isNotEmpty() && selectedItems.all { it.isFolder }
+    val availableFolders =
+        remember(wallet, folderId) {
+            wallet
+                ?.cards
+                ?.filter { it.isFolder && it.id != folderId }
+                ?.sortedBy { it.sortIndex }
+                .orEmpty()
+        }
+    val canMoveToFolder = allSelectedCards && (folderId != null || availableFolders.isNotEmpty())
+    val draggingInFolder = folderId != null && dd.isActive
 
-    Scaffold(
-        topBar = {
-            val barModifier =
-                if (folderId != null) Modifier.onGloballyPositioned { dd.updateAppBarBounds(it.boundsInWindow()) } else Modifier
-            val barColors =
-                TopAppBarDefaults.topAppBarColors(
-                    containerColor =
-                        if (draggingOverAppBar) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                    titleContentColor =
-                        if (draggingOverAppBar) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                )
-            if (draggingOverAppBar) {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = stringResource(R.string.remove_from_folder),
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    colors = barColors,
-                    modifier = barModifier,
-                )
-            } else {
-                CenterAlignedTopAppBar(
-                    title = {
-                        if (editingTitle && folder != null) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                AppTextFieldDone(
-                                    value = titleDraft,
-                                    onValueChange = { titleDraft = it },
-                                    onDone = { commitTitle() },
-                                    placeholder = stringResource(R.string.folder_default_name),
-                                    modifier = Modifier.weight(1f),
+    // Wrap Scaffold in the drag-drop root so the floating ghost renders above the TopAppBar without clipping.
+    Box(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .dragDropRoot(dd),
+    ) {
+        Scaffold(
+            topBar = {
+                val barModifier =
+                    if (folderId != null) Modifier.onGloballyPositioned { dd.updateAppBarBounds(it.boundsInWindow()) } else Modifier
+                when {
+                    draggingInFolder -> {
+                        TopAppBar(
+                            title = {
+                                Text(
+                                    text = stringResource(R.string.remove_from_folder),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
-                                IconButton(
-                                    onClick = { commitTitle() },
-                                ) { Icon(check, contentDescription = stringResource(R.string.done)) }
-                            }
-                        } else {
-                            Text(
-                                text = folder?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.app_name),
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = if (folderId != null) Modifier.clickable { startTitleEdit() } else Modifier,
-                            )
-                        }
-                    },
-                    navigationIcon = {
-                        if (folderId != null) {
-                            TooltipIconButton(onClick = { onBack?.invoke() }, tooltip = stringResource(R.string.tooltip_back)) {
-                                Icon(arrow_back, contentDescription = stringResource(R.string.back))
-                            }
-                        } else {
-                            Box {
-                                TooltipIconButton(onClick = { modeMenu = true }, tooltip = stringResource(R.string.tooltip_view_mode)) {
-                                    Icon(
-                                        viewModeIcon(settings.displayMode),
-                                        contentDescription = stringResource(R.string.tooltip_view_mode),
+                            },
+                            colors =
+                                TopAppBarDefaults.topAppBarColors(
+                                    containerColor =
+                                        if (overAppBar) {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                        },
+                                    titleContentColor =
+                                        if (overAppBar) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                ),
+                            modifier = barModifier,
+                        )
+                    }
+                    inSelectionMode -> {
+                        TopAppBar(
+                            navigationIcon = {
+                                TooltipIconButton(
+                                    onClick = { selectedIds = emptySet() },
+                                    tooltip = stringResource(R.string.back),
+                                ) {
+                                    Icon(arrow_back, contentDescription = stringResource(R.string.back))
+                                }
+                            },
+                            title = {
+                                Text(
+                                    text = stringResource(R.string.selected_count, selectedIds.size),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            modifier = barModifier,
+                        )
+                    }
+                    else -> {
+                        CenterAlignedTopAppBar(
+                            title = {
+                                if (folderId != null && folder != null) {
+                                    EditableAppBarTitle(
+                                        state = titleEdit,
+                                        rawTitle = folder.name,
+                                        displayTitle = folder.name.ifBlank { stringResource(R.string.folder_default_name) },
+                                        placeholder = stringResource(R.string.folder_default_name),
+                                        showEditIcon = true,
+                                    )
+                                } else {
+                                    Text(
+                                        text = stringResource(R.string.app_name),
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                AppDropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
-                                    DisplayMode.entries.forEach { mode ->
-                                        AppDropdownMenuItem(
-                                            text = stringResource(viewModeName(mode)),
-                                            selected = settings.displayMode == mode,
-                                            leadingIcon = viewModeIcon(mode),
-                                            onClick = {
-                                                modeMenu = false
-                                                scope.launch { container.settings.setDisplayMode(mode) }
-                                            },
-                                        )
+                            },
+                            navigationIcon = {
+                                if (folderId != null) {
+                                    TooltipIconButton(
+                                        onClick = {
+                                            if (titleEdit.editing) titleEdit.cancel() else leaveFolderOnce()
+                                        },
+                                        tooltip = stringResource(R.string.tooltip_back),
+                                    ) {
+                                        Icon(arrow_back, contentDescription = stringResource(R.string.back))
                                     }
-                                }
-                            }
-                        }
-                    },
-                    actions = {
-                        TooltipIconButton(onClick = onOpenSettings, tooltip = stringResource(R.string.tooltip_settings)) {
-                            Icon(settings_icon, contentDescription = stringResource(R.string.tooltip_settings))
-                        }
-                    },
-                    colors = barColors,
-                    modifier = barModifier,
-                )
-            }
-        },
-        floatingActionButton = {
-            if (items.isNotEmpty()) AddFabMenu(tooltip = stringResource(R.string.tooltip_add_card), onAction = ::handleAdd)
-        },
-        snackbarHost = { AppSnackbarHost(snackbar) },
-        containerColor = MaterialTheme.colorScheme.surface,
-    ) { padding ->
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .dragDropRoot(dd),
-        ) {
-            if (wallet != null && items.isEmpty()) EmptyState(onAction = ::handleAdd)
-
-            val contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp)
-            val listModifier =
-                Modifier
-                    .fillMaxSize()
-                    .onGloballyPositioned { listBounds = it.boundsInWindow() }
-            val data = wallet
-            // An empty scrollable list still occupies this box and wins hit testing,
-            // which would swallow taps on the empty-state buttons underneath it.
-            if (data != null && items.isNotEmpty()) {
-                when (settings.displayMode) {
-                    DisplayMode.GRID -> {
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(settings.gridColumns),
-                            state = gridState,
-                            contentPadding = contentPadding,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = listModifier,
-                            content = {
-                                itemsIndexed(displayed, key = { _, item -> item.id }) { index, item ->
-                                    val meta = if (item.isFolder) folderMeta[item.id] else null
-                                    Box(modifier = Modifier.animateItem()) {
-                                        TileItem(
-                                            item = item,
-                                            slotIndex = index,
-                                            maxSlotHeightPx = null,
-                                            cover = if (item.isFolder) null else coversByCard[item.id],
-                                            folderCovers = meta?.second.orEmpty(),
-                                            folderCardCount = if (item.isFolder) meta?.first ?: 0 else null,
-                                            photoFiles = container.wallet.photos,
-                                            dd = dd,
-                                            highlighted = folderTargetId == item.id && dd.draggingId != item.id,
-                                            showCardNames = settings.showCardNames,
-                                            onOpenCard = onOpenCard,
-                                            onOpenFolder = onOpenFolder,
-                                            onDragStarted = {
-                                                previewIndex = items.indexOfFirst { it.id == item.id }.takeIf { it >= 0 }
-                                                hapticTick(haptics)
-                                            },
-                                            onDrop = ::handleDrop,
-                                            onCancel = ::clearDragUiState,
-                                        )
+                                } else {
+                                    Box {
+                                        TooltipIconButton(
+                                            onClick = { modeMenu = true },
+                                            tooltip = stringResource(R.string.tooltip_view_mode),
+                                        ) {
+                                            Icon(
+                                                viewModeIcon(settings.displayMode),
+                                                contentDescription = stringResource(R.string.tooltip_view_mode),
+                                            )
+                                        }
+                                        AppDropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
+                                            DisplayMode.entries.forEach { mode ->
+                                                AppDropdownMenuItem(
+                                                    text = stringResource(viewModeName(mode)),
+                                                    selected = settings.displayMode == mode,
+                                                    leadingIcon = viewModeIcon(mode),
+                                                    onClick = {
+                                                        modeMenu = false
+                                                        scope.launch { container.settings.setDisplayMode(mode) }
+                                                    },
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             },
+                            actions = {
+                                if (folderId == null) {
+                                    TooltipIconButton(onClick = onOpenSettings, tooltip = stringResource(R.string.tooltip_settings)) {
+                                        Icon(settings_icon, contentDescription = stringResource(R.string.tooltip_settings))
+                                    }
+                                }
+                            },
+                            modifier = barModifier,
                         )
                     }
-                    DisplayMode.LIST, DisplayMode.STACK -> {
-                        val stack = settings.displayMode == DisplayMode.STACK
-                        val bandPx = with(density) { STACK_BAND.toPx() }
-                        LazyColumn(
-                            state = listState,
-                            contentPadding = contentPadding,
-                            verticalArrangement = Arrangement.spacedBy(if (stack) 0.dp else 12.dp),
-                            modifier = listModifier,
-                        ) {
-                            itemsIndexed(displayed, key = { _, item -> item.id }) { index, item ->
-                                val collapsed = stack && index < displayed.lastIndex
-                                val maxSlotHeightPx = if (collapsed) bandPx else null
-                                val meta = if (item.isFolder) folderMeta[item.id] else null
-                                Box(modifier = Modifier.animateItem()) {
-                                    // Keep StackLayer in the tree across reorders so pointerInput is never disposed mid-drag.
-                                    StackLayer(collapsed = collapsed) {
-                                        Box(modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                }
+            },
+            floatingActionButton = {
+                when {
+                    inSelectionMode -> {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (folderId == null && allSelectedFolders) {
+                                SelectionFab(
+                                    icon = folder_off,
+                                    tooltip = stringResource(R.string.selection_dissolve_folder),
+                                    onClick = {
+                                        val ids = selectedIds
+                                        selectedIds = emptySet()
+                                        container.applicationScope.launch {
+                                            container.wallet.dissolveFolders(ids)
+                                        }
+                                    },
+                                )
+                            }
+                            if (canMoveToFolder) {
+                                SelectionFab(
+                                    icon = drive_file_move,
+                                    tooltip = stringResource(R.string.selection_move_to_folder),
+                                    onClick = { showMoveToFolder = true },
+                                )
+                            }
+                            if (folderId == null && allSelectedCards) {
+                                SelectionFab(
+                                    icon = create_new_folder,
+                                    tooltip = stringResource(R.string.selection_create_folder),
+                                    onClick = { showCreateFolder = true },
+                                )
+                            }
+                            SelectionFab(
+                                icon = delete,
+                                tooltip = stringResource(R.string.delete),
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                onClick = { confirmDeleteSelected = true },
+                            )
+                        }
+                    }
+                    items.isNotEmpty() -> {
+                        AddFabMenu(tooltip = stringResource(R.string.tooltip_add_card), onAction = ::handleAdd)
+                    }
+                }
+            },
+            snackbarHost = { AppSnackbarHost(snackbar) },
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) { padding ->
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(padding),
+            ) {
+                if (wallet != null && items.isEmpty()) EmptyState(onAction = ::handleAdd)
+
+                val contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp)
+                val listModifier =
+                    Modifier
+                        .fillMaxSize()
+                        .onGloballyPositioned { listBounds = it.boundsInWindow() }
+                val data = wallet
+                // An empty scrollable list still occupies this box and wins hit testing,
+                // which would swallow taps on the empty-state buttons underneath it.
+                if (data != null && items.isNotEmpty()) {
+                    when (settings.displayMode) {
+                        DisplayMode.GRID -> {
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(settings.gridColumns),
+                                state = gridState,
+                                contentPadding = contentPadding,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = listModifier,
+                                content = {
+                                    itemsIndexed(displayed, key = { _, item -> item.id }) { index, item ->
+                                        val meta = if (item.isFolder) folderMeta[item.id] else null
+                                        Box(modifier = Modifier.animateItem()) {
                                             TileItem(
                                                 item = item,
                                                 slotIndex = index,
-                                                maxSlotHeightPx = maxSlotHeightPx,
+                                                maxSlotHeightPx = null,
                                                 cover = if (item.isFolder) null else coversByCard[item.id],
-                                                folderCovers = meta?.second.orEmpty(),
+                                                folderCards = meta?.second.orEmpty(),
                                                 folderCardCount = if (item.isFolder) meta?.first ?: 0 else null,
                                                 photoFiles = container.wallet.photos,
                                                 dd = dd,
                                                 highlighted = folderTargetId == item.id && dd.draggingId != item.id,
                                                 showCardNames = settings.showCardNames,
-                                                onOpenCard = onOpenCard,
-                                                onOpenFolder = onOpenFolder,
+                                                selectionMode = inSelectionMode,
+                                                selected = item.id in selectedIds,
+                                                onClick = {
+                                                    if (inSelectionMode) {
+                                                        selectedIds =
+                                                            if (item.id in selectedIds) selectedIds - item.id else selectedIds + item.id
+                                                    } else if (item.isFolder) {
+                                                        onOpenFolder(item.id)
+                                                    } else {
+                                                        onOpenCard(item.id)
+                                                    }
+                                                },
                                                 onDragStarted = {
                                                     previewIndex = items.indexOfFirst { it.id == item.id }.takeIf { it >= 0 }
                                                     hapticTick(haptics)
@@ -631,49 +744,113 @@ fun HomeScreen(
                                             )
                                         }
                                     }
+                                },
+                            )
+                        }
+                        DisplayMode.LIST, DisplayMode.STACK -> {
+                            val stack = settings.displayMode == DisplayMode.STACK
+                            val bandPx = with(density) { STACK_BAND.toPx() }
+                            LazyColumn(
+                                state = listState,
+                                contentPadding = contentPadding,
+                                verticalArrangement = Arrangement.spacedBy(if (stack) 0.dp else 12.dp),
+                                modifier = listModifier,
+                            ) {
+                                itemsIndexed(displayed, key = { _, item -> item.id }) { index, item ->
+                                    val collapsed = stack && index < displayed.lastIndex
+                                    val maxSlotHeightPx = if (collapsed) bandPx else null
+                                    val meta = if (item.isFolder) folderMeta[item.id] else null
+                                    Box(modifier = Modifier.animateItem()) {
+                                        // Keep StackLayer in the tree across reorders so pointerInput is never disposed mid-drag.
+                                        StackLayer(collapsed = collapsed) {
+                                            Box(
+                                                modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                TileItem(
+                                                    item = item,
+                                                    slotIndex = index,
+                                                    maxSlotHeightPx = maxSlotHeightPx,
+                                                    cover = if (item.isFolder) null else coversByCard[item.id],
+                                                    folderCards = meta?.second.orEmpty(),
+                                                    folderCardCount = if (item.isFolder) meta?.first ?: 0 else null,
+                                                    photoFiles = container.wallet.photos,
+                                                    dd = dd,
+                                                    highlighted = folderTargetId == item.id && dd.draggingId != item.id,
+                                                    showCardNames = settings.showCardNames,
+                                                    selectionMode = inSelectionMode,
+                                                    selected = item.id in selectedIds,
+                                                    onClick = {
+                                                        if (inSelectionMode) {
+                                                            selectedIds =
+                                                                if (item.id in selectedIds) {
+                                                                    selectedIds - item.id
+                                                                } else {
+                                                                    selectedIds + item.id
+                                                                }
+                                                        } else if (item.isFolder) {
+                                                            onOpenFolder(item.id)
+                                                        } else {
+                                                            onOpenCard(item.id)
+                                                        }
+                                                    },
+                                                    onDragStarted = {
+                                                        previewIndex = items.indexOfFirst { it.id == item.id }.takeIf { it >= 0 }
+                                                        hapticTick(haptics)
+                                                    },
+                                                    onDrop = ::handleDrop,
+                                                    onCancel = ::clearDragUiState,
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+        }
 
-            // Ghost of the dragged card following the finger.
-            val bounds = dd.draggedBounds
-            if (dragged != null && bounds != null && data != null) {
-                val root = dd.rootPositionInWindow
-                val folderAction = !dragged.isFolder && folderTargetId != null && mergeArmed
-                Box(
-                    modifier =
-                        Modifier
-                            .zIndex(10f)
-                            .graphicsLayer {
-                                translationX = dd.dragCenter.x - dd.grabOffset.x - root.x
-                                translationY = dd.dragCenter.y - dd.grabOffset.y - root.y
-                            }.size(with(density) { bounds.width.toDp() }, with(density) { bounds.height.toDp() }),
-                ) {
-                    CardTile(
-                        card = dragged,
-                        cover = coversByCard[dragged.id],
-                        folderCovers = folderMeta[dragged.id]?.second.orEmpty(),
-                        photoFiles = container.wallet.photos,
-                        showName = settings.showCardNames,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    if (folderAction) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            shadowElevation = 4.dp,
-                            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = folder_icon,
-                                contentDescription = null,
-                                modifier = Modifier.padding(6.dp).size(18.dp),
-                            )
-                        }
+        // Ghost of the dragged card following the finger above the entire screen including the TopAppBar.
+        val bounds = dd.draggedBounds
+        val data = wallet
+        if (dragged != null && bounds != null && data != null) {
+            val root = dd.rootPositionInWindow
+            val folderAction = !dragged.isFolder && folderTargetId != null && mergeArmed
+            val ghostScale = if (folderAction || overAppBar) 0.92f else 1f
+            Box(
+                modifier =
+                    Modifier
+                        .zIndex(10f)
+                        .graphicsLayer {
+                            translationX = dd.dragCenter.x - dd.grabOffset.x - root.x
+                            translationY = dd.dragCenter.y - dd.grabOffset.y - root.y
+                            scaleX = ghostScale
+                            scaleY = ghostScale
+                        }.size(with(density) { bounds.width.toDp() }, with(density) { bounds.height.toDp() }),
+            ) {
+                CardTile(
+                    card = dragged,
+                    cover = coversByCard[dragged.id],
+                    folderCards = folderMeta[dragged.id]?.second.orEmpty(),
+                    photoFiles = container.wallet.photos,
+                    showName = settings.showCardNames,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                if (folderAction || overAppBar) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        shadowElevation = 4.dp,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (overAppBar) folder_off else folder_icon,
+                            contentDescription = null,
+                            modifier = Modifier.padding(6.dp).size(18.dp),
+                        )
                     }
                 }
             }
@@ -693,6 +870,220 @@ fun HomeScreen(
                 }
             },
         )
+    }
+
+    ConfirmDestructiveDialog(
+        visible = confirmDeleteSelected,
+        title = stringResource(R.string.selection_delete_title),
+        message =
+            stringResource(
+                if (selectedItems.any {
+                        it.isFolder
+                    }
+                ) {
+                    R.string.selection_delete_with_folders_message
+                } else {
+                    R.string.selection_delete_message
+                },
+                selectedIds.size,
+            ),
+        confirmText = stringResource(R.string.delete),
+        dismissText = stringResource(R.string.cancel),
+        onConfirm = {
+            val ids = selectedIds
+            confirmDeleteSelected = false
+            selectedIds = emptySet()
+            container.applicationScope.launch(Dispatchers.Main.immediate) {
+                val dissolved = container.wallet.deleteCards(ids)
+                if (folderId != null && folderId in dissolved) leaveFolderOnce()
+            }
+        },
+        onDismiss = { confirmDeleteSelected = false },
+    )
+
+    if (showCreateFolder) {
+        val suggested = remember(wallet) { container.wallet.nextFolderName(wallet?.cards.orEmpty()) }
+        CreateFolderDialog(
+            initialName = suggested,
+            onDismiss = { showCreateFolder = false },
+            onCreate = { name ->
+                val ids = selectedIds
+                showCreateFolder = false
+                selectedIds = emptySet()
+                container.applicationScope.launch {
+                    container.wallet.createFolderWithCards(name, ids)
+                }
+            },
+        )
+    }
+
+    if (showMoveToFolder) {
+        MoveToFolderDialog(
+            folders = availableFolders,
+            folderCounts = folderMeta.mapValues { it.value.first },
+            showMainScreen = folderId != null,
+            onDismiss = { showMoveToFolder = false },
+            onSelect = { targetFolderId ->
+                val ids = selectedIds
+                showMoveToFolder = false
+                selectedIds = emptySet()
+                container.applicationScope.launch(Dispatchers.Main.immediate) {
+                    val dissolved = container.wallet.moveCards(ids, targetFolderId)
+                    if (folderId != null && folderId in dissolved) leaveFolderOnce()
+                }
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SelectionFab(
+    icon: ImageVector,
+    tooltip: String,
+    onClick: () -> Unit,
+    containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
+    contentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
+) {
+    var showTooltip by remember { mutableStateOf(false) }
+    LaunchedEffect(showTooltip) {
+        if (showTooltip) {
+            delay(2500L)
+            showTooltip = false
+        }
+    }
+    Box {
+        Surface(
+            shape = CircleShape,
+            color = containerColor,
+            contentColor = contentColor,
+            shadowElevation = 6.dp,
+            modifier =
+                Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .combinedClickable(
+                        onClick = onClick,
+                        onLongClick = { showTooltip = true },
+                        onLongClickLabel = tooltip,
+                    ),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(imageVector = icon, contentDescription = tooltip, modifier = Modifier.size(24.dp))
+            }
+        }
+        if (showTooltip) {
+            Popup(
+                alignment = Alignment.TopCenter,
+                onDismissRequest = { showTooltip = false },
+                offset = IntOffset(0, -with(LocalDensity.current) { 40.dp.roundToPx() }),
+            ) {
+                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.inverseSurface, shadowElevation = 4.dp) {
+                    Text(
+                        text = tooltip,
+                        color = MaterialTheme.colorScheme.inverseOnSurface,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CreateFolderDialog(
+    initialName: String,
+    onDismiss: () -> Unit,
+    onCreate: (String) -> Unit,
+) {
+    var name by remember(initialName) { mutableStateOf(initialName) }
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    AppDialog(
+        onDismiss = onDismiss,
+        title = stringResource(R.string.create_folder_title),
+        confirm =
+            DialogButton(
+                text = stringResource(R.string.create_folder_confirm),
+                onClick = { onCreate(name) },
+            ),
+        dismiss = DialogButton(text = stringResource(R.string.cancel)),
+    ) {
+        AppTextFieldDone(
+            value = name,
+            onValueChange = { name = it },
+            onDone = { onCreate(name) },
+            placeholder = stringResource(R.string.folder_default_name),
+            inputModifier = Modifier.focusRequester(focusRequester),
+        )
+    }
+}
+
+@Composable
+private fun MoveToFolderDialog(
+    folders: List<Card>,
+    folderCounts: Map<Long, Int>,
+    showMainScreen: Boolean,
+    onDismiss: () -> Unit,
+    onSelect: (Long?) -> Unit,
+) {
+    AppDialog(
+        onDismiss = onDismiss,
+        title = stringResource(R.string.move_to_folder_title),
+        dismiss = DialogButton(text = stringResource(R.string.cancel)),
+    ) {
+        LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
+            if (showMainScreen) {
+                item(key = "root") {
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelect(null) }
+                                .padding(horizontal = 8.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(folder_off, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = stringResource(R.string.move_to_main_screen),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+            items(folders, key = { it.id }) { target ->
+                val count = folderCounts[target.id] ?: 0
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelect(target.id) }
+                            .padding(horizontal = 8.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(folder_icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = target.name.ifBlank { stringResource(R.string.folder_default_name) },
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = pluralStringResource(R.plurals.card_count, count, count),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -743,14 +1134,15 @@ private fun TileItem(
     slotIndex: Int,
     maxSlotHeightPx: Float?,
     cover: Photo?,
-    folderCovers: List<Photo?>,
+    folderCards: List<FolderCardPreview>,
     folderCardCount: Int?,
     photoFiles: PhotoFiles,
     dd: DragDropState<Long>,
     highlighted: Boolean,
     showCardNames: Boolean,
-    onOpenCard: (Long) -> Unit,
-    onOpenFolder: (Long) -> Unit,
+    selectionMode: Boolean,
+    selected: Boolean,
+    onClick: () -> Unit,
     onDragStarted: () -> Unit,
     onDrop: (DragResult<Long>) -> Unit,
     onCancel: () -> Unit,
@@ -760,13 +1152,15 @@ private fun TileItem(
     CardTile(
         card = item,
         cover = cover,
-        folderCovers = folderCovers,
+        folderCards = folderCards,
         photoFiles = photoFiles,
         countText = count,
         highlighted = highlighted,
         dimmed = isDragged,
         showName = showCardNames,
-        onClick = { if (item.isFolder) onOpenFolder(item.id) else onOpenCard(item.id) },
+        selectionMode = selectionMode,
+        selected = selected,
+        onClick = onClick,
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -776,6 +1170,7 @@ private fun TileItem(
                     slotIndex = slotIndex,
                     freezeSlotsWhileActive = true,
                     maxSlotHeightPx = maxSlotHeightPx,
+                    enabled = !selectionMode,
                     onDragStarted = onDragStarted,
                     onDrop = onDrop,
                     onCancel = onCancel,

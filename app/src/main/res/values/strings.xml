@@ -40,6 +40,18 @@
         <item quantity="one">%d card imported</item>
         <item quantity="other">%d cards imported</item>
     </plurals>
+    <string name="selected_count">%d selected</string>
+    <string name="selection_create_folder">Create folder</string>
+    <string name="selection_move_to_folder">Move to folder</string>
+    <string name="selection_dissolve_folder">Dissolve folder</string>
+    <string name="selection_delete_title">Delete selected</string>
+    <string name="selection_delete_message">Delete %d selected items?</string>
+    <string name="selection_delete_with_folders_message">Delete %d selected items? Folders will be deleted together with their cards.</string>
+    <string name="create_folder_title">Create folder</string>
+    <string name="create_folder_confirm">Create</string>
+    <string name="move_to_folder_title">Move to folder</string>
+    <string name="move_to_main_screen">Main screen</string>
+
 
     <!-- Generate code -->
     <string name="generate_title">Generate code</string>

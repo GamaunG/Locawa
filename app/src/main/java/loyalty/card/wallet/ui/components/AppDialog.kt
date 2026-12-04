@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,8 +42,11 @@ fun AppDialog(
     dismiss: DialogButton? = null,
     message: String? = null,
     dismissible: Boolean = true,
+    // containerColor: Color = MaterialTheme.colorScheme.surface,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
     content: @Composable (() -> Unit)? = null,
 ) {
+    val defaultColor = MaterialTheme.colorScheme.surfaceContainerHigh
     BasicAlertDialog(
         onDismissRequest = onDismiss,
         properties =
@@ -54,8 +58,8 @@ fun AppDialog(
     ) {
         Surface(
             shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 6.dp,
+            color = containerColor,
+            tonalElevation = if (containerColor == defaultColor) 6.dp else 0.dp,
             modifier =
                 Modifier
                     .fillMaxWidth()

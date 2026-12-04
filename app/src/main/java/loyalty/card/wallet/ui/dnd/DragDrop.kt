@@ -1,6 +1,8 @@
 package loyalty.card.wallet.ui.dnd
 
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
@@ -13,13 +15,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.dp
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -179,11 +184,11 @@ fun <T : Any> Modifier.dragDropItem(
     val currentOnDrop = rememberUpdatedState(onDrop)
     val currentOnCancel = rememberUpdatedState(onCancel)
     val currentOnStarted = rememberUpdatedState(onDragStarted)
-    DisposableEffect(id, slotIndex) {
-        onDispose {
-            state.itemBounds.remove(id)
-            if (!state.isActive) state.slotRects.remove(slotIndex)
-        }
+    DisposableEffect(id) {
+        onDispose { state.itemBounds.remove(id) }
+    }
+    DisposableEffect(slotIndex) {
+        onDispose { if (!state.isActive) state.slotRects.remove(slotIndex) }
     }
     return this
         .onGloballyPositioned {
@@ -200,24 +205,35 @@ fun <T : Any> Modifier.dragDropItem(
                 state.slotRects[slotIndex] = slotRect
             }
         }.pointerInput(id) {
-            detectDragGesturesAfterLongPress(
-                onDragStart = { pos ->
-                    val topLeft = state.itemBounds[id]?.topLeft ?: return@detectDragGesturesAfterLongPress
-                    state.startDrag(id, topLeft + pos)
-                    if (state.isActive) currentOnStarted.value()
-                },
-                onDrag = { change, amount ->
-                    change.consume()
-                    state.dragBy(amount)
-                },
-                onDragEnd = {
-                    state.endDrag()?.let { currentOnDrop.value(it) }
-                },
-                onDragCancel = {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val drag = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                val topLeft = state.itemBounds[id]?.topLeft ?: return@awaitEachGesture
+                state.startDrag(id, topLeft + drag.position)
+                if (!state.isActive) return@awaitEachGesture
+                currentOnStarted.value()
+                try {
+                    while (true) {
+                        // Consume in Initial pass so the inner clickable cancels instead of firing onClick on release.
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == drag.id }
+                        if (change == null || !change.pressed) {
+                            change?.consume()
+                            state.endDrag()?.let { currentOnDrop.value(it) }
+                            break
+                        }
+                        val delta = change.positionChange()
+                        if (delta != Offset.Zero) {
+                            state.dragBy(delta)
+                        }
+                        change.consume()
+                    }
+                } catch (e: CancellationException) {
                     state.cancelDrag()
                     currentOnCancel.value()
-                },
-            )
+                    throw e
+                }
+            }
         }
 }
 

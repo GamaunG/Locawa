@@ -1,6 +1,5 @@
 package loyalty.card.wallet.ui.card
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -34,7 +33,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
@@ -53,8 +51,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -92,11 +88,12 @@ import loyalty.card.wallet.ui.components.AppDialog
 import loyalty.card.wallet.ui.components.AppDropdownMenu
 import loyalty.card.wallet.ui.components.AppDropdownMenuItem
 import loyalty.card.wallet.ui.components.AppSnackbarHost
-import loyalty.card.wallet.ui.components.AppTextFieldDone
 import loyalty.card.wallet.ui.components.ColorSwatchPicker
 import loyalty.card.wallet.ui.components.ConfirmDestructiveDialog
 import loyalty.card.wallet.ui.components.DialogButton
+import loyalty.card.wallet.ui.components.EditableAppBarTitle
 import loyalty.card.wallet.ui.components.TooltipIconButton
+import loyalty.card.wallet.ui.components.rememberEditableTitleState
 import loyalty.card.wallet.ui.dnd.DragDropState
 import loyalty.card.wallet.ui.dnd.DragResult
 import loyalty.card.wallet.ui.dnd.dragDropItem
@@ -108,7 +105,6 @@ import loyalty.card.wallet.ui.home.GeneratedPreview
 import loyalty.card.wallet.ui.home.MiniTile
 import loyalty.card.wallet.ui.home.rememberPhotoActions
 import loyalty.card.wallet.ui.icons.arrow_back
-import loyalty.card.wallet.ui.icons.check
 import loyalty.card.wallet.ui.icons.more_vert
 import loyalty.card.wallet.ui.icons.qr_code_2
 import java.io.File
@@ -156,10 +152,6 @@ fun CardScreen(
     val currentCode = codes.getOrNull(currentIndex)
     val singleCode = codes.singleOrNull()
 
-    var editingTitle by remember(cardId) { mutableStateOf(false) }
-    // Title edits stay in a draft; the wallet is written only when editing is confirmed.
-    var titleDraft by remember(cardId) { mutableStateOf("") }
-    val titleFocusRequester = remember { FocusRequester() }
     var menuOpen by remember { mutableStateOf(false) }
     var confirmDeleteCard by remember { mutableStateOf(false) }
     var editingCode by remember { mutableStateOf<Code?>(null) }
@@ -178,22 +170,13 @@ fun CardScreen(
         }
     }
 
-    fun startTitleEdit() {
-        titleDraft = card?.name.orEmpty()
-        editingTitle = true
-    }
-
-    fun commitTitle() {
-        editingTitle = false
-        val target = card ?: return
-        if (titleDraft != target.name) container.applicationScope.launch { container.wallet.renameCard(target.id, titleDraft) }
-    }
-
-    LaunchedEffect(editingTitle) {
-        if (editingTitle) titleFocusRequester.requestFocus()
-    }
-
-    BackHandler(enabled = editingTitle) { editingTitle = false }
+    val titleEdit =
+        rememberEditableTitleState(cardId) { newName ->
+            val target = card ?: return@rememberEditableTitleState
+            if (newName != target.name) {
+                container.applicationScope.launch { container.wallet.renameCard(target.id, newName) }
+            }
+        }
 
     val codeDd = rememberDragDropState<Long>()
     val photoDd = rememberDragDropState<Long>()
@@ -345,48 +328,21 @@ fun CardScreen(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    TooltipIconButton(onClick = onBack, tooltip = stringResource(R.string.tooltip_back)) {
+                    TooltipIconButton(
+                        onClick = { if (titleEdit.editing) titleEdit.cancel() else closeOnce() },
+                        tooltip = stringResource(R.string.tooltip_back),
+                    ) {
                         Icon(arrow_back, contentDescription = stringResource(R.string.back))
                     }
                 },
                 title = {
-                    if (editingTitle && card != null) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            AppTextFieldDone(
-                                value = titleDraft,
-                                onValueChange = { titleDraft = it },
-                                onDone = { commitTitle() },
-                                placeholder = stringResource(R.string.card_name_hint),
-                                modifier = Modifier.weight(1f).focusRequester(titleFocusRequester),
-                            )
-                            IconButton(
-                                onClick = { commitTitle() },
-                            ) { Icon(check, contentDescription = stringResource(R.string.done)) }
-                        }
-                    } else {
-                        Row(
-                            modifier =
-                                Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { startTitleEdit() }
-                                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = card?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.card_title),
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            Icon(
-                                imageVector = loyalty.card.wallet.ui.icons.edit,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
+                    if (card != null) {
+                        EditableAppBarTitle(
+                            state = titleEdit,
+                            rawTitle = card.name,
+                            displayTitle = card.name.ifBlank { stringResource(R.string.card_title) },
+                            placeholder = stringResource(R.string.card_name_hint),
+                        )
                     }
                 },
                 actions = {

@@ -13,6 +13,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import loyalty.card.wallet.R
 import java.io.File
 import java.io.FileOutputStream
 
@@ -25,6 +26,7 @@ class WalletStore(
     context: Context,
     scope: CoroutineScope,
 ) {
+    private val appContext = context.applicationContext
     private val json =
         Json {
             ignoreUnknownKeys = true
@@ -115,6 +117,21 @@ class WalletStore(
     /** Next free position of a list that may contain gaps. */
     private fun nextIndex(items: List<Card>): Int = (items.maxOfOrNull { it.sortIndex } ?: -1) + 1
 
+    /** Picks the smallest unused "Card N" / "Folder N" name so deletions never create duplicates. */
+    private fun defaultName(
+        cards: List<Card>,
+        isFolder: Boolean,
+    ): String {
+        val prefix = appContext.getString(if (isFolder) R.string.folder_default_name else R.string.card_title)
+        val existing = cards.filter { it.isFolder == isFolder }.map { it.name }.toSet()
+        var n = 1
+        while ("$prefix $n" in existing) n++
+        return "$prefix $n"
+    }
+
+    /** Next default folder name for UI placeholders without mutating the store. */
+    fun nextFolderName(cards: List<Card>): String = defaultName(cards, isFolder = true)
+
     // ---- Cards ----
 
     suspend fun addCard(
@@ -127,13 +144,14 @@ class WalletStore(
             id = it.nextId
             // A folder that vanished meanwhile must not orphan the new card.
             val parent = folderId?.takeIf { fid -> it.card(fid)?.isFolder == true }
+            val resolvedName = name.trim()
             it.copy(
                 nextId = id + 1,
                 cards =
                     it.cards +
                         Card(
                             id = id,
-                            name = name,
+                            name = resolvedName,
                             color = color,
                             folderId = parent,
                             sortIndex = nextIndex(it.itemsIn(parent)),
@@ -181,6 +199,52 @@ class WalletStore(
                 cards = byId.values.toList(),
                 codes = d.codes.filter { it.cardId != id },
                 photos = d.photos.filter { it.cardId != id },
+            )
+        }
+        return dissolved
+    }
+
+    /**
+     * Atomically deletes all selected cards and folders (including folder contents),
+     * dissolving any remaining folders left with at most one card. Returns dissolved folder ids.
+     */
+    suspend fun deleteCards(ids: Set<Long>): Set<Long> {
+        if (ids.isEmpty()) return emptySet()
+        val dissolved = mutableSetOf<Long>()
+        updateAndClean { d ->
+            val directlyRemoved = ids.filter { d.card(it) != null }.toSet()
+            if (directlyRemoved.isEmpty()) return@updateAndClean d
+            val folderChildren = d.cards.filter { !it.isFolder && it.folderId in directlyRemoved }.map { it.id }
+            val allRemoved = directlyRemoved + folderChildren
+            val affectedFolders =
+                d.cards
+                    .filter { it.id in directlyRemoved && !it.isFolder && it.folderId != null && it.folderId !in directlyRemoved }
+                    .mapNotNull { it.folderId }
+                    .toSet()
+            val byId =
+                d.cards
+                    .filter { it.id !in allRemoved }
+                    .associateBy { it.id }
+                    .toMutableMap()
+            for (fid in affectedFolders) {
+                dissolveFolder(byId, fid, excludedId = null)?.let { dissolved += it }
+            }
+            byId.values
+                .filter { it.isFolder || it.folderId == null }
+                .sortedBy { it.sortIndex }
+                .renumbered { c, i -> c.copy(sortIndex = i) }
+                .forEach { byId[it.id] = it }
+            for (fid in affectedFolders - dissolved) {
+                byId.values
+                    .filter { !it.isFolder && it.folderId == fid }
+                    .sortedBy { it.sortIndex }
+                    .renumbered { c, i -> c.copy(sortIndex = i) }
+                    .forEach { byId[it.id] = it }
+            }
+            d.copy(
+                cards = byId.values.toList(),
+                codes = d.codes.filter { it.cardId !in allRemoved },
+                photos = d.photos.filter { it.cardId !in allRemoved },
             )
         }
         return dissolved
@@ -264,6 +328,41 @@ class WalletStore(
         return dissolved
     }
 
+    /**
+     * Moves multiple non-folder cards into [targetFolderId] (null = root),
+     * dissolving any source folders left with at most one card.
+     */
+    suspend fun moveCards(
+        cardIds: Set<Long>,
+        targetFolderId: Long?,
+    ): Set<Long> {
+        if (cardIds.isEmpty()) return emptySet()
+        val dissolved = mutableSetOf<Long>()
+        update { d ->
+            if (targetFolderId != null && d.card(targetFolderId)?.isFolder != true) return@update d
+            val moving = d.cards.filter { it.id in cardIds && !it.isFolder && it.folderId != targetFolderId }.sortedBy { it.sortIndex }
+            if (moving.isEmpty()) return@update d
+            val movingIds = moving.map { it.id }.toSet()
+            val affectedSources = moving.mapNotNull { it.folderId }.toSet()
+            val byId = d.cards.associateBy { it.id }.toMutableMap()
+            val movedList = moving.map { c -> c.copy(folderId = targetFolderId).also { byId[c.id] = it } }
+
+            val target = d.itemsIn(targetFolderId).filter { it.id !in movingIds } + movedList
+            target.renumbered { c, i -> c.copy(sortIndex = i) }.forEach { byId[it.id] = it }
+
+            for (fid in affectedSources) {
+                val remaining = byId.values.filter { !it.isFolder && it.folderId == fid }
+                if (remaining.size <= 1) {
+                    dissolveFolder(byId, fid, excludedId = null)?.let { dissolved += it }
+                } else {
+                    remaining.sortedBy { it.sortIndex }.renumbered { c, i -> c.copy(sortIndex = i) }.forEach { byId[it.id] = it }
+                }
+            }
+            d.copy(cards = byId.values.toList())
+        }
+        return dissolved
+    }
+
     /** Creates a folder at the position of [targetId] containing [targetId] and [draggedId]. */
     suspend fun createFolderFromDrag(
         draggedId: Long,
@@ -286,7 +385,14 @@ class WalletStore(
             }
             val id = d.nextId
             folderId = id
-            val folder = Card(id = id, isFolder = true, sortIndex = target.sortIndex, createdAt = System.currentTimeMillis())
+            val folder =
+                Card(
+                    id = id,
+                    name = defaultName(d.cards, isFolder = true),
+                    isFolder = true,
+                    sortIndex = target.sortIndex,
+                    createdAt = System.currentTimeMillis(),
+                )
             d.copy(
                 nextId = id + 1,
                 cards =
@@ -300,6 +406,60 @@ class WalletStore(
             )
         }
         return folderId
+    }
+
+    /** Creates a folder on root containing the selected root cards, preserving their order. */
+    suspend fun createFolderWithCards(
+        name: String,
+        cardIds: Set<Long>,
+    ): Long? {
+        if (cardIds.isEmpty()) return null
+        var folderId: Long? = null
+        update { d ->
+            val rootItems = d.itemsIn(null)
+            val selected = rootItems.filter { !it.isFolder && it.id in cardIds }
+            if (selected.isEmpty()) return@update d
+            val selectedSet = selected.map { it.id }.toSet()
+            val firstPos = rootItems.indexOfFirst { it.id in selectedSet }
+            val id = d.nextId
+            folderId = id
+            val resolvedName = name.trim().ifEmpty { defaultName(d.cards, isFolder = true) }
+            val folder = Card(id = id, name = resolvedName, isFolder = true, createdAt = System.currentTimeMillis())
+
+            val byId = d.cards.associateBy { it.id }.toMutableMap()
+            selected.forEachIndexed { index, card -> byId[card.id] = card.copy(folderId = id, sortIndex = index) }
+
+            val newRoot = rootItems.filter { it.id !in selectedSet }.toMutableList()
+            newRoot.add(firstPos.coerceIn(0, newRoot.size), folder)
+            newRoot.renumbered { c, i -> c.copy(sortIndex = i) }.forEach { byId[it.id] = it }
+
+            d.copy(nextId = id + 1, cards = byId.values.toList())
+        }
+        return folderId
+    }
+
+    /** Dissolves all selected folders, expanding their cards back into the root at each folder's position. */
+    suspend fun dissolveFolders(folderIds: Set<Long>) {
+        if (folderIds.isEmpty()) return
+        update { d ->
+            val validIds =
+                d.cards
+                    .filter { it.isFolder && it.id in folderIds }
+                    .map { it.id }
+                    .toSet()
+            if (validIds.isEmpty()) return@update d
+            val newRoot = mutableListOf<Card>()
+            for (item in d.itemsIn(null)) {
+                if (item.id in validIds) {
+                    newRoot.addAll(d.cardsIn(item.id).map { it.copy(folderId = null) })
+                } else {
+                    newRoot.add(item)
+                }
+            }
+            val renumberedRoot = newRoot.renumbered { c, i -> c.copy(sortIndex = i) }
+            val otherCards = d.cards.filter { !it.isFolder && it.folderId != null && it.folderId !in validIds }
+            d.copy(cards = otherCards + renumberedRoot)
+        }
     }
 
     // ---- Codes ----

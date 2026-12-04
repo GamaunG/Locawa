@@ -44,6 +44,18 @@
         <item quantity="many">Импортировано %d карт</item>
         <item quantity="other">Импортировано %d карты</item>
     </plurals>
+    <string name="selected_count">Выбрано: %d</string>
+    <string name="selection_create_folder">Создать папку</string>
+    <string name="selection_move_to_folder">Перенести в папку</string>
+    <string name="selection_dissolve_folder">Расформировать</string>
+    <string name="selection_delete_title">Удалить выбранное</string>
+    <string name="selection_delete_message">Удалить выбранные карты (%d)?</string>
+    <string name="selection_delete_with_folders_message">Удалить выбранные элементы (%d)? Папки будут удалены вместе с картами внутри.</string>
+    <string name="create_folder_title">Создать папку</string>
+    <string name="create_folder_confirm">Создать</string>
+    <string name="move_to_folder_title">Перенести в папку</string>
+    <string name="move_to_main_screen">Главный экран</string>
+
 
     <!-- Generate code -->
     <string name="generate_title">Сгенерировать код</string>

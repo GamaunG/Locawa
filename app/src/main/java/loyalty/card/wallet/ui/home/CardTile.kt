@@ -1,7 +1,10 @@
 package loyalty.card.wallet.ui.home
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,7 +16,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -25,6 +30,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -33,13 +39,20 @@ import loyalty.card.wallet.data.CARD_RATIO
 import loyalty.card.wallet.data.Card
 import loyalty.card.wallet.data.Photo
 import loyalty.card.wallet.data.PhotoFiles
+import loyalty.card.wallet.ui.icons.check
+
+/** One entry in a folder's 2x2 collage preview; [cover] is null for photo-less cards. */
+data class FolderCardPreview(
+    val card: Card,
+    val cover: Photo?,
+)
 
 /** Card-shaped tile: cover photo, generated preview or a folder collage, with a name overlay. */
 @Composable
 fun CardTile(
     card: Card,
     cover: Photo?,
-    folderCovers: List<Photo?>,
+    folderCards: List<FolderCardPreview>,
     photoFiles: PhotoFiles,
     modifier: Modifier = Modifier,
     corner: Dp = 16.dp,
@@ -48,16 +61,18 @@ fun CardTile(
     highlighted: Boolean = false,
     dimmed: Boolean = false,
     showName: Boolean = true,
+    selectionMode: Boolean = false,
+    selected: Boolean = false,
 ) {
     val shape = RoundedCornerShape(corner)
     Surface(
         shape = shape,
         color = Color(card.color),
-        tonalElevation = if (highlighted) 6.dp else 1.dp,
-        shadowElevation = if (highlighted) 8.dp else 2.dp,
+        tonalElevation = if (highlighted || selected) 6.dp else 1.dp,
+        shadowElevation = if (highlighted || selected) 8.dp else 2.dp,
         border =
-            if (highlighted) {
-                androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+            if (highlighted || selected) {
+                BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
             } else {
                 null
             },
@@ -69,13 +84,14 @@ fun CardTile(
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             when {
-                card.isFolder -> FolderCollage(folderCovers, photoFiles, card.color)
+                card.isFolder -> FolderCollage(folderCards, photoFiles, card.color)
                 cover != null -> CoverImage(cover, photoFiles)
                 // Photo-less cards always carry the name: it is the only identity
                 // of the generated background, so the names toggle does not apply to them.
                 else -> GeneratedPreview(card.name, card.color)
             }
-            if (showName && (card.isFolder || cover != null)) {
+            // Folder names and counts are always shown regardless of the showCardNames setting.
+            if (card.isFolder || (showName && cover != null)) {
                 Box(
                     modifier =
                         Modifier
@@ -88,7 +104,11 @@ fun CardTile(
                             ),
                 )
                 Row(
-                    modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 12.dp, vertical = 10.dp),
+                    modifier =
+                        Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -98,7 +118,7 @@ fun CardTile(
                         color = Color.White,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier = Modifier.weight(1f),
                     )
                     if (countText != null) {
                         Spacer(Modifier.width(8.dp))
@@ -114,10 +134,50 @@ fun CardTile(
                     }
                 }
             }
+            if (selectionMode) {
+                SelectionBadge(
+                    selected = selected,
+                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+                )
+            }
             if (dimmed) {
                 Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)))
             }
         }
+    }
+}
+
+@Composable
+private fun SelectionBadge(
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (selected) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primary,
+            border = BorderStroke(1.5.dp, Color.White),
+            shadowElevation = 2.dp,
+            modifier = modifier.size(24.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    } else {
+        Box(
+            modifier =
+                modifier
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.25f))
+                    .border(2.dp, Color.White, CircleShape),
+        )
     }
 }
 
@@ -136,29 +196,46 @@ private fun CoverImage(
 
 @Composable
 private fun FolderCollage(
-    covers: List<Photo?>,
+    cards: List<FolderCardPreview>,
     photoFiles: PhotoFiles,
     fallbackColor: Long,
 ) {
-    val shown = covers.take(4).ifEmpty { listOf(null) }
-    Box(modifier = Modifier.fillMaxSize()) {
-        val columns = if (shown.size == 1) 1 else 2
-        val rows = if (shown.size <= 2) 1 else 2
-        Column(modifier = Modifier.fillMaxSize()) {
-            repeat(rows) { r ->
-                Row(modifier = Modifier.weight(1f)) {
-                    repeat(columns) { c ->
-                        val index = r * columns + c
-                        val photo = shown.getOrNull(index)
-                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                            if (photo != null) {
+    val shown = cards.take(4)
+    if (shown.isEmpty()) {
+        Box(modifier = Modifier.fillMaxSize().background(Color(fallbackColor)))
+        return
+    }
+    val columns = if (shown.size == 1) 1 else 2
+    val rows = if (shown.size <= 2) 1 else 2
+    Column(
+        modifier = Modifier.fillMaxSize().background(Color(fallbackColor)),
+        verticalArrangement = Arrangement.spacedBy(1.dp),
+    ) {
+        repeat(rows) { r ->
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                repeat(columns) { c ->
+                    val entry = shown.getOrNull(r * columns + c)
+                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        when {
+                            entry?.cover != null -> {
                                 AsyncImage(
-                                    model = photoFiles.file(photo.file),
+                                    model = photoFiles.file(entry.cover.file),
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize(),
                                 )
-                            } else {
+                            }
+                            entry != null -> {
+                                GeneratedPreview(
+                                    name = entry.card.name,
+                                    color = entry.card.color,
+                                    compact = true,
+                                )
+                            }
+                            else -> {
                                 Box(modifier = Modifier.fillMaxSize().background(Color(fallbackColor).copy(alpha = 0.35f)))
                             }
                         }
@@ -175,13 +252,14 @@ fun GeneratedPreview(
     name: String,
     color: Long,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     Box(modifier = modifier.fillMaxSize().background(Color(color))) {
         Box(
             modifier =
                 Modifier
                     .align(Alignment.TopEnd)
-                    .size(width = 160.dp, height = 160.dp)
+                    .size(if (compact) 72.dp else 160.dp)
                     .background(
                         Brush.radialGradient(
                             colors = listOf(Color.White.copy(alpha = 0.18f), Color.Transparent),
@@ -191,12 +269,13 @@ fun GeneratedPreview(
         if (name.isNotEmpty()) {
             Text(
                 text = name,
-                style = MaterialTheme.typography.titleLarge,
+                style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
-                maxLines = 2,
+                textAlign = TextAlign.Center,
+                maxLines = if (compact) 1 else 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.align(Alignment.Center).padding(horizontal = 16.dp),
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = if (compact) 6.dp else 16.dp),
             )
         }
     }
@@ -218,7 +297,7 @@ fun MiniTile(
         tonalElevation = if (highlighted) 6.dp else 0.dp,
         border =
             if (selected || highlighted) {
-                androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
             } else {
                 null
             },

@@ -55,6 +55,7 @@ fun AppTextField(
     height: Dp = 44.dp,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     onDone: (() -> Unit)? = null,
+    inputModifier: Modifier = Modifier,
 ) {
     val state = rememberTextFieldState(value)
     val currentOnValueChange by rememberUpdatedState(onValueChange)
@@ -80,7 +81,11 @@ fun AppTextField(
     ) {
         BasicTextField(
             state = state,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = if (singleLine) 0.dp else 12.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = if (singleLine) 0.dp else 12.dp)
+                    .then(inputModifier),
             enabled = enabled,
             textStyle =
                 MaterialTheme.typography.bodyMedium.copy(
@@ -135,6 +140,7 @@ fun AppTextFieldDone(
     minLines: Int = 1,
     enabled: Boolean = true,
     textAlign: TextAlign = TextAlign.Start,
+    inputModifier: Modifier = Modifier,
 ) {
     AppTextField(
         value = value,
@@ -147,5 +153,6 @@ fun AppTextFieldDone(
         textAlign = textAlign,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = ImeAction.Done),
         onDone = onDone,
+        inputModifier = inputModifier,
     )
 }
