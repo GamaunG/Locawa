@@ -46,12 +46,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -172,6 +174,8 @@ fun CardScreen(
             val rank = order.withIndex().associate { it.value to it.index }
             rawPhotos.sortedBy { rank[it.id] ?: Int.MAX_VALUE }
         }
+    val currentCodesState = rememberUpdatedState(codes)
+    val currentPhotosState = rememberUpdatedState(photos)
 
     val pagerState = rememberPagerState(pageCount = { codes.size })
     val currentIndex = pagerState.currentPage.coerceIn(0, (codes.size - 1).coerceAtLeast(0))
@@ -245,6 +249,39 @@ fun CardScreen(
         remember(photos, photoDd.draggingId, photoPreviewIndex) {
             moveToIndex(photos, photoDd.draggingId, photoPreviewIndex) { it.id }
         }
+    val currentDisplayedCodesState = rememberUpdatedState(displayedCodes)
+    val currentDisplayedPhotosState = rememberUpdatedState(displayedPhotos)
+
+    // Keep horizontal strips anchored by index during drag/drop so reordering the first
+    // visible item does not make LazyRow jump the scroll after its key.
+    val displayedCodeIds = remember(displayedCodes) { displayedCodes.map { it.id } }
+    var lastCodeOrder by remember(cardId) { mutableStateOf(displayedCodeIds) }
+    SideEffect {
+        if (displayedCodeIds != lastCodeOrder) {
+            if (codeDd.isActive || pendingCodeOrder != null) {
+                val maxIdx = (displayedCodeIds.size - 1).coerceAtLeast(0)
+                codeRowState.requestScrollToItem(
+                    codeRowState.firstVisibleItemIndex.coerceAtMost(maxIdx),
+                    codeRowState.firstVisibleItemScrollOffset,
+                )
+            }
+            lastCodeOrder = displayedCodeIds
+        }
+    }
+    val displayedPhotoIds = remember(displayedPhotos) { displayedPhotos.map { it.id } }
+    var lastPhotoOrder by remember(cardId) { mutableStateOf(displayedPhotoIds) }
+    SideEffect {
+        if (displayedPhotoIds != lastPhotoOrder) {
+            if (photoDd.isActive || pendingPhotoOrder != null) {
+                val maxIdx = (displayedPhotoIds.size - 1).coerceAtLeast(0)
+                photoRowState.requestScrollToItem(
+                    photoRowState.firstVisibleItemIndex.coerceAtMost(maxIdx),
+                    photoRowState.firstVisibleItemScrollOffset,
+                )
+            }
+            lastPhotoOrder = displayedPhotoIds
+        }
+    }
 
     // Keep the pager on a valid page when codes change.
     LaunchedEffect(codes.size) {
@@ -277,9 +314,10 @@ fun CardScreen(
     fun evaluateCodeTarget() {
         val draggedId = codeDd.draggingId ?: return
         if (!codeDd.hasMoved) return
-        val curPreview = codePreviewIndex ?: codes.indexOfFirst { it.id == draggedId }.takeIf { it >= 0 } ?: return
+        val curPreview =
+            codePreviewIndex ?: currentCodesState.value.indexOfFirst { it.id == draggedId }.takeIf { it >= 0 } ?: return
         val hitSlot = codeDd.slotAt(codeDd.dragCenter, curPreview) ?: return
-        if (hitSlot in displayedCodes.indices && hitSlot != curPreview) {
+        if (hitSlot in currentDisplayedCodesState.value.indices && hitSlot != curPreview) {
             codePreviewIndex = hitSlot
         }
     }
@@ -287,26 +325,30 @@ fun CardScreen(
     fun evaluatePhotoTarget() {
         val draggedId = photoDd.draggingId ?: return
         if (!photoDd.hasMoved) return
-        val curPreview = photoPreviewIndex ?: photos.indexOfFirst { it.id == draggedId }.takeIf { it >= 0 } ?: return
+        val curPreview =
+            photoPreviewIndex ?: currentPhotosState.value.indexOfFirst { it.id == draggedId }.takeIf { it >= 0 } ?: return
         val hitSlot = photoDd.slotAt(photoDd.dragCenter, curPreview) ?: return
-        if (hitSlot in displayedPhotos.indices && hitSlot != curPreview) {
+        if (hitSlot in currentDisplayedPhotosState.value.indices && hitSlot != curPreview) {
             photoPreviewIndex = hitSlot
         }
     }
 
+    val currentEvaluateCodeTarget by rememberUpdatedState { evaluateCodeTarget() }
+    val currentEvaluatePhotoTarget by rememberUpdatedState { evaluatePhotoTarget() }
+
     LaunchedEffect(codeDd.draggingId) {
         if (codeDd.draggingId == null) return@LaunchedEffect
         snapshotFlow { Triple(codeDd.dragCenter, codeDd.hasMoved, codeDd.slotRects.size) }
-            .collect { evaluateCodeTarget() }
+            .collect { currentEvaluateCodeTarget() }
     }
     LaunchedEffect(photoDd.draggingId) {
         if (photoDd.draggingId == null) return@LaunchedEffect
         snapshotFlow { Triple(photoDd.dragCenter, photoDd.hasMoved, photoDd.slotRects.size) }
-            .collect { evaluatePhotoTarget() }
+            .collect { currentEvaluatePhotoTarget() }
     }
 
-    HorizontalAutoScroll(codeDd, codeRowBounds, codeRowState, density, ::evaluateCodeTarget)
-    HorizontalAutoScroll(photoDd, photoRowBounds, photoRowState, density, ::evaluatePhotoTarget)
+    HorizontalAutoScroll(codeDd, codeRowBounds, codeRowState, density) { currentEvaluateCodeTarget() }
+    HorizontalAutoScroll(photoDd, photoRowBounds, photoRowState, density) { currentEvaluatePhotoTarget() }
 
     fun hapticTick() = haptics.performHapticFeedback(HapticFeedbackType.LongPress)
 
@@ -361,7 +403,7 @@ fun CardScreen(
         container.applicationScope.launch {
             container.wallet.reorderCodes(
                 cardId,
-                listOf(code.id) + codes.filter { it.id != code.id }.map { it.id },
+                listOf(code.id) + currentCodesState.value.filter { it.id != code.id }.map { it.id },
             )
         }
     }
@@ -454,7 +496,7 @@ fun CardScreen(
         },
         floatingActionButton = {
             if (codes.isNotEmpty()) {
-                AddFabMenu(tooltip = stringResource(R.string.tooltip_add_card), onAction = ::handleAdd)
+                AddFabMenu(tooltip = stringResource(R.string.tooltip_add_card), onAction = { handleAdd(it) })
             }
         },
         snackbarHost = { AppSnackbarHost(snackbar) },
@@ -497,7 +539,7 @@ fun CardScreen(
                         val availWidth = maxWidth
                         val availHeight = maxHeight
                         if (currentCode == null) {
-                            if (wallet != null) EmptyCodesPlaceholder(onAction = ::handleAdd)
+                            if (wallet != null) EmptyCodesPlaceholder(onAction = { handleAdd(it) })
                         } else {
                             CodePagerCard(
                                 codes = codes,
@@ -506,7 +548,7 @@ fun CardScreen(
                                 availableWidth = availWidth,
                                 maxCardHeight = (availHeight - 16.dp).coerceAtLeast(100.dp),
                                 onOpenCode = onShow,
-                                onMakeMain = ::makeCodeMain,
+                                onMakeMain = { makeCodeMain(it) },
                                 onEditCode = { editingCode = it },
                                 onDeleteCode = { confirmDeleteCode = it },
                             )
@@ -539,16 +581,19 @@ fun CardScreen(
                                 onShowCardColor = { showCardColor = true },
                                 onPhotoBounds = { photoRowBounds = it },
                                 onPhotoDragStart = { photo ->
-                                    photoPreviewIndex = photos.indexOfFirst { it.id == photo.id }.takeIf { it >= 0 }
+                                    photoPreviewIndex =
+                                        currentPhotosState.value
+                                            .indexOfFirst { it.id == photo.id }
+                                            .takeIf { it >= 0 }
                                     hapticTick()
                                 },
-                                onPhotoDrop = ::handlePhotoDrop,
+                                onPhotoDrop = { handlePhotoDrop(it) },
                                 onPhotoCancel = { photoPreviewIndex = null },
                                 onMakeCover = { photo ->
                                     container.applicationScope.launch {
                                         container.wallet.reorderPhotos(
                                             cardId,
-                                            listOf(photo.id) + photos.filter { it.id != photo.id }.map { it.id },
+                                            listOf(photo.id) + currentPhotosState.value.filter { it.id != photo.id }.map { it.id },
                                         )
                                     }
                                 },
@@ -569,12 +614,15 @@ fun CardScreen(
                                     onSelectCode = { page -> scope.launch { pagerState.animateScrollToPage(page) } },
                                     onCodeBounds = { codeRowBounds = it },
                                     onCodeDragStart = { code ->
-                                        codePreviewIndex = codes.indexOfFirst { it.id == code.id }.takeIf { it >= 0 }
+                                        codePreviewIndex =
+                                            currentCodesState.value
+                                                .indexOfFirst { it.id == code.id }
+                                                .takeIf { it >= 0 }
                                         hapticTick()
                                     },
-                                    onCodeDrop = ::handleCodeDrop,
+                                    onCodeDrop = { handleCodeDrop(it) },
                                     onCodeCancel = { codePreviewIndex = null },
-                                    onMakeMain = ::makeCodeMain,
+                                    onMakeMain = { makeCodeMain(it) },
                                     onEditCode = { editingCode = it },
                                     onDeleteCode = { confirmDeleteCode = it },
                                 )
@@ -599,16 +647,19 @@ fun CardScreen(
                         onShowCardColor = { showCardColor = true },
                         onPhotoBounds = { photoRowBounds = it },
                         onPhotoDragStart = { photo ->
-                            photoPreviewIndex = photos.indexOfFirst { it.id == photo.id }.takeIf { it >= 0 }
+                            photoPreviewIndex =
+                                currentPhotosState.value
+                                    .indexOfFirst { it.id == photo.id }
+                                    .takeIf { it >= 0 }
                             hapticTick()
                         },
-                        onPhotoDrop = ::handlePhotoDrop,
+                        onPhotoDrop = { handlePhotoDrop(it) },
                         onPhotoCancel = { photoPreviewIndex = null },
                         onMakeCover = { photo ->
                             container.applicationScope.launch {
                                 container.wallet.reorderPhotos(
                                     cardId,
-                                    listOf(photo.id) + photos.filter { it.id != photo.id }.map { it.id },
+                                    listOf(photo.id) + currentPhotosState.value.filter { it.id != photo.id }.map { it.id },
                                 )
                             }
                         },
@@ -627,7 +678,7 @@ fun CardScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             if (currentCode == null) {
-                                if (wallet != null) EmptyCodesPlaceholder(onAction = ::handleAdd)
+                                if (wallet != null) EmptyCodesPlaceholder(onAction = { handleAdd(it) })
                             } else {
                                 // Always reserve the thumbnail strip height so CodePagerCard never shifts when switching between 1 and 2+ codes.
                                 val stripHeight = codeTileWidth / CARD_RATIO + 24.dp
@@ -643,7 +694,7 @@ fun CardScreen(
                                         availableWidth = availWidth,
                                         maxCardHeight = maxCardHeight,
                                         onOpenCode = onShow,
-                                        onMakeMain = ::makeCodeMain,
+                                        onMakeMain = { makeCodeMain(it) },
                                         onEditCode = { editingCode = it },
                                         onDeleteCode = { confirmDeleteCode = it },
                                     )
@@ -664,12 +715,15 @@ fun CardScreen(
                                                 onSelectCode = { page -> scope.launch { pagerState.animateScrollToPage(page) } },
                                                 onCodeBounds = { codeRowBounds = it },
                                                 onCodeDragStart = { code ->
-                                                    codePreviewIndex = codes.indexOfFirst { it.id == code.id }.takeIf { it >= 0 }
+                                                    codePreviewIndex =
+                                                        currentCodesState.value
+                                                            .indexOfFirst { it.id == code.id }
+                                                            .takeIf { it >= 0 }
                                                     hapticTick()
                                                 },
-                                                onCodeDrop = ::handleCodeDrop,
+                                                onCodeDrop = { handleCodeDrop(it) },
                                                 onCodeCancel = { codePreviewIndex = null },
-                                                onMakeMain = ::makeCodeMain,
+                                                onMakeMain = { makeCodeMain(it) },
                                                 onEditCode = { editingCode = it },
                                                 onDeleteCode = { confirmDeleteCode = it },
                                             )
@@ -1248,6 +1302,7 @@ private fun HorizontalAutoScroll(
     density: androidx.compose.ui.unit.Density,
     onScrolled: () -> Unit,
 ) {
+    val currentOnScrolled by rememberUpdatedState(onScrolled)
     LaunchedEffect(dd.draggingId, bounds) {
         val threshold = with(density) { 48.dp.toPx() }
         val step = with(density) { 12.dp.toPx() }
@@ -1265,7 +1320,7 @@ private fun HorizontalAutoScroll(
                     val scrolled = state.scrollBy(delta)
                     if (scrolled != 0f) {
                         dd.shiftSlots(Offset(-scrolled, 0f))
-                        onScrolled()
+                        currentOnScrolled()
                     }
                 }
             }

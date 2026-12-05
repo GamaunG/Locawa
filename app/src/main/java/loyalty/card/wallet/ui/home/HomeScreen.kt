@@ -214,6 +214,7 @@ fun HomeScreen(
             val rank = order.withIndex().associate { it.value to it.index }
             visible.sortedBy { rank[it.id] ?: Int.MAX_VALUE }
         }
+    val currentItemsState = rememberUpdatedState(items)
 
     LaunchedEffect(rawItems) {
         if (selectedIds.isNotEmpty()) {
@@ -277,6 +278,23 @@ fun HomeScreen(
             moveToIndex(items, dd.draggingId, previewIndex)
         }
 
+    val displayedIds = remember(displayed) { displayed.map { it.id } }
+    var lastGridOrder by remember(folderId) { mutableStateOf(displayedIds) }
+    SideEffect {
+        if (displayedIds != lastGridOrder) {
+            // Keep the viewport anchored by index during drag/drop so moving the first
+            // visible item does not make LazyVerticalGrid jump the scroll after its key.
+            if (settings.displayMode == DisplayMode.GRID && (dd.isActive || pendingOrder != null || pendingHiddenIds.isNotEmpty())) {
+                val maxIdx = (displayedIds.size - 1).coerceAtLeast(0)
+                gridState.requestScrollToItem(
+                    gridState.firstVisibleItemIndex.coerceAtMost(maxIdx),
+                    gridState.firstVisibleItemScrollOffset,
+                )
+            }
+            lastGridOrder = displayedIds
+        }
+    }
+
     fun clearDragUiState() {
         previewIndex = null
         folderTargetId = null
@@ -293,8 +311,9 @@ fun HomeScreen(
 
     fun evaluateTarget() {
         val draggedId = dd.draggingId ?: return
-        val d = items.firstOrNull { it.id == draggedId } ?: return
-        val origIndex = items.indexOfFirst { it.id == draggedId }.takeIf { it >= 0 } ?: return
+        val liveItems = currentItemsState.value
+        val d = liveItems.firstOrNull { it.id == draggedId } ?: return
+        val origIndex = liveItems.indexOfFirst { it.id == draggedId }.takeIf { it >= 0 } ?: return
         val curPreview = previewIndex ?: origIndex
         if (dd.overAppBar) {
             folderTargetId = null
@@ -305,7 +324,7 @@ fun HomeScreen(
         }
         // Derive the visual order directly from curPreview so back-to-back events
         // before recomposition never read a stale list.
-        val curDisplayed = moveToIndex(items, draggedId, curPreview)
+        val curDisplayed = moveToIndex(liveItems, draggedId, curPreview)
         val activeSlot =
             folderTargetId?.let { fid -> curDisplayed.indexOfFirst { it.id == fid }.takeIf { it >= 0 } } ?: curPreview
         val hitSlot = dd.slotAt(dd.dragCenter, activeSlot) ?: return
@@ -361,7 +380,7 @@ fun HomeScreen(
         }
     }
 
-    val currentEvaluateTarget by rememberUpdatedState(::evaluateTarget)
+    val currentEvaluateTarget by rememberUpdatedState { evaluateTarget() }
 
     LaunchedEffect(dd.draggingId) {
         if (dd.draggingId == null) return@LaunchedEffect
@@ -507,7 +526,7 @@ fun HomeScreen(
         val current = data.itemsIn(folderId)
         val targetSlot =
             if (targetCard != null) {
-                moveToIndex(items, result.draggedId, dropPreviewIndex)
+                moveToIndex(currentItemsState.value, result.draggedId, dropPreviewIndex)
                     .indexOfFirst { it.id == targetCard.id }
                     .takeIf { it >= 0 }
             } else {
@@ -730,7 +749,7 @@ fun HomeScreen(
                         )
                     }
                     items.isNotEmpty() -> {
-                        AddFabMenu(tooltip = stringResource(R.string.tooltip_add_card), onAction = ::handleAdd)
+                        AddFabMenu(tooltip = stringResource(R.string.tooltip_add_card), onAction = { handleAdd(it) })
                     }
                 }
             },
@@ -743,7 +762,7 @@ fun HomeScreen(
                         .fillMaxSize()
                         .padding(padding),
             ) {
-                if (wallet != null && items.isEmpty()) EmptyState(onAction = ::handleAdd)
+                if (wallet != null && items.isEmpty()) EmptyState(onAction = { handleAdd(it) })
 
                 val contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp)
                 val listModifier =
@@ -857,11 +876,14 @@ fun HomeScreen(
                                                         }
                                                     },
                                                     onDragStarted = {
-                                                        previewIndex = items.indexOfFirst { it.id == item.id }.takeIf { it >= 0 }
+                                                        previewIndex =
+                                                            currentItemsState.value
+                                                                .indexOfFirst { it.id == item.id }
+                                                                .takeIf { it >= 0 }
                                                         hapticTick(haptics)
                                                     },
-                                                    onDrop = ::handleDrop,
-                                                    onCancel = ::clearDragUiState,
+                                                    onDrop = { handleDrop(it) },
+                                                    onCancel = { clearDragUiState() },
                                                 )
                                             }
                                         }
@@ -896,11 +918,14 @@ fun HomeScreen(
                                     }
                                 },
                                 onDragStarted = { item ->
-                                    previewIndex = items.indexOfFirst { it.id == item.id }.takeIf { it >= 0 }
+                                    previewIndex =
+                                        currentItemsState.value
+                                            .indexOfFirst { it.id == item.id }
+                                            .takeIf { it >= 0 }
                                     hapticTick(haptics)
                                 },
-                                onDrop = ::handleDrop,
-                                onCancel = ::clearDragUiState,
+                                onDrop = { handleDrop(it) },
+                                onCancel = { clearDragUiState() },
                                 modifier = listModifier,
                             )
                         }

@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -20,10 +22,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import loyalty.card.wallet.R
 import loyalty.card.wallet.barcode.BarcodeFormat
@@ -85,6 +90,16 @@ fun GenerateCodeDialog(
     var color by remember { mutableLongStateOf(initialColor) }
     val (normalized, problem) = CodeValidator.normalize(format, content)
     val problemText = codeProblemText(problem)
+    val nameFocusRequester = remember { FocusRequester() }
+    val contentFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        if (showNameAndColor) {
+            nameFocusRequester.requestFocus()
+        } else {
+            contentFocusRequester.requestFocus()
+        }
+    }
 
     AppDialog(
         onDismiss = onDismiss,
@@ -99,18 +114,26 @@ fun GenerateCodeDialog(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (showNameAndColor) {
-                AppTextFieldDone(
+                AppTextField(
                     value = name,
                     onValueChange = { name = it },
-                    onDone = {},
                     placeholder = stringResource(R.string.generate_name_label) + " · " + stringResource(R.string.generate_name_hint),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    onDone = { contentFocusRequester.requestFocus() },
+                    inputModifier = Modifier.focusRequester(nameFocusRequester),
                 )
             }
             AppTextFieldDone(
                 value = content,
                 onValueChange = { content = it },
-                onDone = {},
+                onDone = {
+                    if (problem == null) {
+                        onCreate(name.ifBlank { null }, normalized, format, color)
+                        onDismiss()
+                    }
+                },
                 placeholder = stringResource(R.string.generate_code_label),
+                inputModifier = Modifier.focusRequester(contentFocusRequester),
             )
             if (problemText != null) {
                 Text(
