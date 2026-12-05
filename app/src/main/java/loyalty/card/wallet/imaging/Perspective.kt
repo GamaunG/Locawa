@@ -1,6 +1,11 @@
 package loyalty.card.wallet.imaging
 
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Shader
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -74,25 +79,17 @@ object Perspective {
         outW: Int,
         outH: Int,
     ): Bitmap? {
-        val h = homography(quad) ?: return null
-        val sw = src.width
-        val sh = src.height
-        val sPixels = IntArray(sw * sh)
-        src.getPixels(sPixels, 0, sw, 0, 0, sw, sh)
-        val out = IntArray(outW * outH)
-        for (y in 0 until outH) {
-            val v = (y + 0.5) / outH
-            val sx = h[1] * v + h[2]
-            val sy = h[4] * v + h[5]
-            val s = h[7] * v + 1.0
-            val row = y * outW
-            for (x in 0 until outW) {
-                val u = (x + 0.5) / outW
-                val w = h[6] * u + s
-                out[row + x] = sample(sPixels, sw, sh, (h[0] * u + sx) / w, (h[3] * u + sy) / w)
-            }
-        }
-        return Bitmap.createBitmap(out, outW, outH, Bitmap.Config.ARGB_8888)
+        if (quad.size != 8 || outW <= 0 || outH <= 0) return null
+        val dst = floatArrayOf(0f, 0f, outW.toFloat(), 0f, outW.toFloat(), outH.toFloat(), 0f, outH.toFloat())
+        val matrix = Matrix()
+        if (!matrix.setPolyToPoly(quad, 0, dst, 0, 4)) return null
+        val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val shader = BitmapShader(src, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        shader.setLocalMatrix(matrix)
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { this.shader = shader }
+        Canvas(out).drawRect(0f, 0f, outW.toFloat(), outH.toFloat(), paint)
+        paint.shader = null
+        return out
     }
 
     private fun sample(

@@ -36,6 +36,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -120,13 +121,16 @@ import loyalty.card.wallet.ui.dnd.DragResult
 import loyalty.card.wallet.ui.dnd.dragDropItem
 import loyalty.card.wallet.ui.dnd.dragDropRoot
 import loyalty.card.wallet.ui.dnd.rememberDragDropState
+import loyalty.card.wallet.ui.home.AddAction
 import loyalty.card.wallet.ui.home.AddFabMenu
 import loyalty.card.wallet.ui.home.GenerateCodeDialog
 import loyalty.card.wallet.ui.home.GeneratedPreview
 import loyalty.card.wallet.ui.home.MiniTile
 import loyalty.card.wallet.ui.home.rememberPhotoActions
 import loyalty.card.wallet.ui.icons.arrow_back
+import loyalty.card.wallet.ui.icons.image
 import loyalty.card.wallet.ui.icons.more_vert
+import loyalty.card.wallet.ui.icons.photo_camera
 import loyalty.card.wallet.ui.icons.qr_code_2
 import java.io.File
 import kotlin.math.roundToInt
@@ -362,11 +366,11 @@ fun CardScreen(
         }
     }
 
-    fun handleAdd(action: loyalty.card.wallet.ui.home.AddAction) {
+    fun handleAdd(action: AddAction) {
         when (action) {
-            loyalty.card.wallet.ui.home.AddAction.TAKE_PHOTO -> photoActions.takePhoto()
-            loyalty.card.wallet.ui.home.AddAction.PICK_FILE -> photoActions.pickFile()
-            loyalty.card.wallet.ui.home.AddAction.GENERATE -> showGenerate = true
+            AddAction.TAKE_PHOTO -> photoActions.takePhoto()
+            AddAction.PICK_FILE -> photoActions.pickFile()
+            AddAction.GENERATE -> showGenerate = true
         }
     }
 
@@ -448,7 +452,11 @@ fun CardScreen(
                 },
             )
         },
-        floatingActionButton = { AddFabMenu(tooltip = stringResource(R.string.tooltip_add_card), onAction = ::handleAdd) },
+        floatingActionButton = {
+            if (codes.isNotEmpty()) {
+                AddFabMenu(tooltip = stringResource(R.string.tooltip_add_card), onAction = ::handleAdd)
+            }
+        },
         snackbarHost = { AppSnackbarHost(snackbar) },
         containerColor = MaterialTheme.colorScheme.surface,
     ) { padding ->
@@ -489,7 +497,7 @@ fun CardScreen(
                         val availWidth = maxWidth
                         val availHeight = maxHeight
                         if (currentCode == null) {
-                            EmptyCodesPlaceholder()
+                            if (wallet != null) EmptyCodesPlaceholder(onAction = ::handleAdd)
                         } else {
                             CodePagerCard(
                                 codes = codes,
@@ -514,7 +522,7 @@ fun CardScreen(
                                     .fillMaxWidth()
                                     .verticalScroll(rememberScrollState())
                                     .heightIn(min = paneHeight)
-                                    .padding(top = 4.dp, bottom = 76.dp),
+                                    .padding(top = 4.dp, bottom = if (codes.isEmpty()) 16.dp else 76.dp),
                             verticalArrangement = Arrangement.Center,
                         ) {
                             PhotosSection(
@@ -613,13 +621,13 @@ fun CardScreen(
                     ) {
                         val availWidth = maxWidth
                         val availHeight = maxHeight
-                        val fabClearance = if (availHeight > 320.dp) 76.dp else 0.dp
+                        val fabClearance = if (currentCode != null && availHeight > 320.dp) 76.dp else 0.dp
                         Box(
                             modifier = Modifier.fillMaxSize().padding(bottom = fabClearance),
                             contentAlignment = Alignment.Center,
                         ) {
                             if (currentCode == null) {
-                                EmptyCodesPlaceholder()
+                                if (wallet != null) EmptyCodesPlaceholder(onAction = ::handleAdd)
                             } else {
                                 // Always reserve the thumbnail strip height so CodePagerCard never shifts when switching between 1 and 2+ codes.
                                 val stripHeight = codeTileWidth / CARD_RATIO + 24.dp
@@ -1181,9 +1189,14 @@ private fun CodeStripSection(
 }
 
 @Composable
-private fun EmptyCodesPlaceholder() {
+private fun EmptyCodesPlaceholder(onAction: (AddAction) -> Unit) {
     Column(
-        modifier = Modifier.padding(32.dp),
+        modifier =
+            Modifier
+                .widthIn(max = 400.dp)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 32.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(
@@ -1205,6 +1218,24 @@ private fun EmptyCodesPlaceholder() {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
+        Spacer(Modifier.height(20.dp))
+        FilledTonalButton(onClick = { onAction(AddAction.TAKE_PHOTO) }, modifier = Modifier.fillMaxWidth()) {
+            Icon(photo_camera, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.size(8.dp))
+            Text(stringResource(R.string.add_take_photo))
+        }
+        Spacer(Modifier.height(8.dp))
+        FilledTonalButton(onClick = { onAction(AddAction.PICK_FILE) }, modifier = Modifier.fillMaxWidth()) {
+            Icon(image, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.size(8.dp))
+            Text(stringResource(R.string.add_pick_file))
+        }
+        Spacer(Modifier.height(8.dp))
+        FilledTonalButton(onClick = { onAction(AddAction.GENERATE) }, modifier = Modifier.fillMaxWidth()) {
+            Icon(qr_code_2, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.size(8.dp))
+            Text(stringResource(R.string.add_generate))
+        }
     }
 }
 

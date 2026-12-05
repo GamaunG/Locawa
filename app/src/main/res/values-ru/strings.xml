@@ -75,7 +75,7 @@
     <string name="card_title">Карта</string>
     <string name="card_name_hint">Название карты</string>
     <string name="card_no_codes">Нет кодов</string>
-    <string name="card_no_codes_hint">Добавьте код кнопкой ниже</string>
+    <string name="card_no_codes_hint">Добавьте код по фото или сгенерируйте его</string>
     <string name="card_delete">Удалить карту</string>
     <string name="card_delete_message">Карта будет удалена вместе со всеми кодами и фото.</string>
     <string name="card_add_shortcut">Добавить на главный экран</string>

@@ -1,34 +1,29 @@
 package loyalty.card.wallet.ui.home
 
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FloatingActionButtonMenu
+import androidx.compose.material3.FloatingActionButtonMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleFloatingActionButton
+import androidx.compose.material3.ToggleFloatingActionButtonDefaults.animateIcon
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.DpOffset
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Popup
-import kotlinx.coroutines.delay
 import loyalty.card.wallet.R
-import loyalty.card.wallet.ui.components.AppDropdownMenu
-import loyalty.card.wallet.ui.components.AppDropdownMenuItem
 import loyalty.card.wallet.ui.icons.add
 import loyalty.card.wallet.ui.icons.image
 import loyalty.card.wallet.ui.icons.photo_camera
@@ -41,8 +36,8 @@ enum class AddAction {
     GENERATE,
 }
 
-/** Floating "+" button with a long-press tooltip that expands into the three add options. */
-@OptIn(ExperimentalFoundationApi::class)
+/** Material 3 Expressive FAB menu shared by the home and card screens. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AddFabMenu(
     tooltip: String,
@@ -50,76 +45,59 @@ fun AddFabMenu(
     modifier: Modifier = Modifier,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
-    var showTooltip by remember { mutableStateOf(false) }
-    LaunchedEffect(showTooltip) {
-        if (showTooltip) {
-            delay(2500L)
-            showTooltip = false
-        }
-    }
-    Box(modifier = modifier) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            shadowElevation = 6.dp,
-            modifier =
-                Modifier
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .combinedClickable(
-                        onClick = { expanded = true },
-                        onLongClick = { showTooltip = true },
-                        onLongClickLabel = tooltip,
+    BackHandler(expanded) { expanded = false }
+
+    FloatingActionButtonMenu(
+        expanded = expanded,
+        modifier = modifier,
+        button = {
+            TooltipBox(
+                positionProvider =
+                    TooltipDefaults.rememberTooltipPositionProvider(
+                        if (expanded) TooltipAnchorPosition.Start else TooltipAnchorPosition.Above,
                     ),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(imageVector = add, contentDescription = null, modifier = Modifier.size(24.dp))
-            }
-        }
-        if (showTooltip) {
-            Popup(alignment = Alignment.TopCenter, onDismissRequest = {
-                showTooltip = false
-            }, offset = IntOffset(0, -with(androidx.compose.ui.platform.LocalDensity.current) { 40.dp.roundToPx() })) {
-                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.inverseSurface, shadowElevation = 4.dp) {
-                    Text(
-                        text = tooltip,
-                        color = MaterialTheme.colorScheme.inverseOnSurface,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                tooltip = { PlainTooltip { Text(tooltip) } },
+                state = rememberTooltipState(),
+            ) {
+                ToggleFloatingActionButton(
+                    checked = expanded,
+                    onCheckedChange = { expanded = !expanded },
+                ) {
+                    Icon(
+                        painter = rememberVectorPainter(add),
+                        contentDescription = tooltip,
+                        modifier =
+                            Modifier
+                                .animateIcon({ checkedProgress })
+                                .graphicsLayer { rotationZ = 45f * checkedProgress },
                     )
                 }
             }
-        }
-        AppDropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            offset = DpOffset(0.dp, (-8).dp),
-        ) {
-            AppDropdownMenuItem(
-                text = stringResource(R.string.add_take_photo),
-                leadingIcon = photo_camera,
-                onClick = {
-                    expanded = false
-                    onAction(AddAction.TAKE_PHOTO)
-                },
-            )
-            AppDropdownMenuItem(
-                text = stringResource(R.string.add_pick_file),
-                leadingIcon = image,
-                onClick = {
-                    expanded = false
-                    onAction(AddAction.PICK_FILE)
-                },
-            )
-            AppDropdownMenuItem(
-                text = stringResource(R.string.add_generate),
-                leadingIcon = qr_code_2,
-                onClick = {
-                    expanded = false
-                    onAction(AddAction.GENERATE)
-                },
-            )
-        }
+        },
+    ) {
+        FloatingActionButtonMenuItem(
+            onClick = {
+                expanded = false
+                onAction(AddAction.TAKE_PHOTO)
+            },
+            icon = { Icon(imageVector = photo_camera, contentDescription = null) },
+            text = { Text(stringResource(R.string.add_take_photo)) },
+        )
+        FloatingActionButtonMenuItem(
+            onClick = {
+                expanded = false
+                onAction(AddAction.PICK_FILE)
+            },
+            icon = { Icon(imageVector = image, contentDescription = null) },
+            text = { Text(stringResource(R.string.add_pick_file)) },
+        )
+        FloatingActionButtonMenuItem(
+            onClick = {
+                expanded = false
+                onAction(AddAction.GENERATE)
+            },
+            icon = { Icon(imageVector = qr_code_2, contentDescription = null) },
+            text = { Text(stringResource(R.string.add_generate)) },
+        )
     }
 }

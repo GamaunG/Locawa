@@ -40,6 +40,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,8 +60,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import loyalty.card.wallet.AppContainer
 import loyalty.card.wallet.EditorSource
 import loyalty.card.wallet.R
@@ -92,13 +95,18 @@ import loyalty.card.wallet.ui.icons.refresh
 import loyalty.card.wallet.ui.icons.rotate_left
 import loyalty.card.wallet.ui.icons.rotate_right
 
-private const val PREVIEW_W = 480
+private const val PREVIEW_W = CardComposer.PREVIEW_MAX_EDGE
 private val PREVIEW_H = (PREVIEW_W / CARD_RATIO).toInt()
 
 private enum class EditorTab {
     PERSPECTIVE,
     BACKGROUND,
 }
+
+private data class ScanCacheKey(
+    val source: Bitmap,
+    val quad: List<Float>,
+)
 
 /**
  * Non-scrolling photo editor: full-height perspective framing and rotation on
@@ -112,6 +120,7 @@ fun PhotoEditorScreen(
     cardId: Long,
     folderId: Long?,
     onDone: () -> Unit,
+    onCardCreated: (Long) -> Unit,
 ) {
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
@@ -134,6 +143,8 @@ fun PhotoEditorScreen(
     var tab by remember { mutableStateOf(EditorTab.PERSPECTIVE) }
     var cornerDrag by remember { mutableStateOf<CornerDrag?>(null) }
     var rootPosition by remember { mutableStateOf(Offset.Zero) }
+    var cachedScanKey by remember { mutableStateOf<ScanCacheKey?>(null) }
+    var cachedScanned by remember { mutableStateOf<List<ScannedCode>>(emptyList()) }
 
     LaunchedEffect(Unit) {
         val src = container.pendingEditorSource
@@ -195,6 +206,7 @@ fun PhotoEditorScreen(
 
     val src = source
     val st = state
+    val activeQuad = remember(st, st?.quad) { st?.quad?.toList().orEmpty() }
     val dirty = st != null && (st.edit() != initialEdit || rotationTurns % 4 != 0)
     val canReset = st != null && (!st.isDefault() || rotationTurns % 4 != 0)
 
@@ -232,17 +244,70 @@ fun PhotoEditorScreen(
         }
     }
 
-    // ---- Live card preview (computed only while the Background tab is active) ----
-    val preview by produceState<ImageBitmap?>(initialValue = null, tab, st?.edit(), src) {
+    // ---- Background-tab preview: cache perspective warp across background edits ----
+    val correctedPreview by produceState<Bitmap?>(
+        initialValue = null,
+        tab == EditorTab.BACKGROUND,
+        src,
+        activeQuad,
+    ) {
         if (tab != EditorTab.BACKGROUND) return@produceState
         val s = src ?: return@produceState
-        val e = st?.edit() ?: return@produceState
-        if (value != null) delay(60)
+        val e = PhotoEdit(quad = activeQuad)
+        value =
+            withContext(Dispatchers.Default) {
+                runCatching { CardComposer.correct(s, e, CardComposer.PREVIEW_MAX_EDGE) }.getOrNull()
+            }
+    }
+
+    // ---- Live card preview (computed only while the Background tab is active) ----
+    val preview by produceState<ImageBitmap?>(
+        initialValue = null,
+        tab == EditorTab.BACKGROUND,
+        correctedPreview,
+        st?.background,
+    ) {
+        if (tab != EditorTab.BACKGROUND) return@produceState
+        val corrected = correctedPreview ?: return@produceState
+        val bg = st?.background ?: return@produceState
+        if (value != null) delay(16)
         val bmp =
             withContext(Dispatchers.Default) {
-                runCatching { CardComposer.render(s, e, PREVIEW_W, PREVIEW_H, CardComposer.PREVIEW_MAX_EDGE) }.getOrNull()
+                runCatching { CardComposer.compose(corrected, bg, PREVIEW_W, PREVIEW_H) }.getOrNull()
             }
         value = bmp?.asImageBitmap()
+    }
+
+    // ---- Pre-scan on the Background tab and share the result with SavePhotoDialog ----
+    val scanKey = if (src != null && st != null) ScanCacheKey(src, activeQuad) else null
+    val activeScanKey = if (tab == EditorTab.BACKGROUND || showSaveDialog) scanKey else null
+    LaunchedEffect(activeScanKey) {
+        val key = activeScanKey ?: return@LaunchedEffect
+        if (cachedScanKey == key) return@LaunchedEffect
+        if (!showSaveDialog) {
+            // Let the background preview render before scanning; wake immediately if Save is tapped.
+            withTimeoutOrNull(180) {
+                snapshotFlow { showSaveDialog }.first { it }
+            }
+        }
+        val codes =
+            withContext(Dispatchers.Default) {
+                runCatching {
+                    val corrected =
+                        CardComposer.correct(
+                            key.source,
+                            PhotoEdit(quad = key.quad),
+                            CardComposer.SCAN_MAX_EDGE,
+                        )
+                    try {
+                        BarcodeScanner.scan(corrected)
+                    } finally {
+                        if (corrected !== key.source) corrected.recycle()
+                    }
+                }.getOrDefault(emptyList())
+            }
+        cachedScanned = codes
+        cachedScanKey = key
     }
 
     fun save(selectedCodes: List<ScannedCode>) {
@@ -253,7 +318,7 @@ fun PhotoEditorScreen(
         saving = true
         // Starts and resumes on Main for state updates and navigation; heavy work stays on IO.
         container.applicationScope.launch(Dispatchers.Main.immediate) {
-            val ok =
+            val (ok, createdId) =
                 withContext(Dispatchers.IO) {
                     var createdCardId: Long? = null
                     val files = container.wallet.photos
@@ -303,13 +368,15 @@ fun PhotoEditorScreen(
                             files.delete(names.second)
                         }
                         createdCardId?.let { container.wallet.deleteCard(it) }
+                        false to null
+                    } else {
+                        true to createdCardId
                     }
-                    result.getOrDefault(false)
                 }
             saving = false
             showSaveDialog = false
             if (ok) {
-                onDone()
+                if (createdId != null) onCardCreated(createdId) else onDone()
             } else {
                 snackbar.showSnackbar(context.getString(R.string.editor_save_failed))
             }
@@ -453,10 +520,13 @@ fun PhotoEditorScreen(
         }
     }
 
-    if (showSaveDialog && src != null && st != null) {
+    if (showSaveDialog && scanKey != null && st != null) {
+        val scanning = cachedScanKey != scanKey
         SavePhotoDialog(
-            source = src,
+            source = scanKey.source,
             edit = st.edit(),
+            scanned = if (scanning) emptyList() else cachedScanned,
+            scanning = scanning,
             quality = st.quality,
             onQualityChange = { st.quality = it },
             saving = saving,
@@ -557,42 +627,32 @@ private fun BackgroundTabContent(
 private fun SavePhotoDialog(
     source: Bitmap,
     edit: PhotoEdit,
+    scanned: List<ScannedCode>,
+    scanning: Boolean,
     quality: Int,
     onQualityChange: (Int) -> Unit,
     saving: Boolean,
     onDismiss: () -> Unit,
     onConfirm: (List<ScannedCode>) -> Unit,
 ) {
-    var scanned by remember { mutableStateOf<List<ScannedCode>>(emptyList()) }
-    var scanning by remember { mutableStateOf(true) }
     var selection by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
 
-    LaunchedEffect(source, edit) {
-        scanning = true
-        scanned = emptyList()
-        val result =
-            withContext(Dispatchers.Default) {
-                runCatching {
-                    val corrected = CardComposer.correct(source, edit, CardComposer.SCAN_MAX_EDGE)
-                    val codes = BarcodeScanner.scan(corrected)
-                    if (corrected !== source) corrected.recycle()
-                    codes
-                }.getOrDefault(emptyList())
-            }
-        scanned = result
-        scanning = false
-    }
-
-    val estimatedSize by produceState(0L, source, edit, quality) {
-        if (value != 0L) delay(250)
+    // Render once per (source, edit) so dragging the quality slider only runs JPEG sizing.
+    val previewBitmap by produceState<Bitmap?>(initialValue = null, source, edit) {
         value =
             withContext(Dispatchers.Default) {
                 runCatching {
-                    val bmp = CardComposer.render(source, edit, PREVIEW_W * 2, PREVIEW_H * 2, CardComposer.PREVIEW_MAX_EDGE)
-                    val bytes = BitmapIo.toJpeg(bmp, quality).size.toLong() * 4
-                    bmp.recycle()
-                    bytes
-                }.getOrDefault(0L)
+                    CardComposer.render(source, edit, PREVIEW_W, PREVIEW_H, PREVIEW_W)
+                }.getOrNull()
+            }
+    }
+
+    val estimatedSize by produceState(0L, previewBitmap, quality) {
+        val bmp = previewBitmap ?: return@produceState
+        if (value != 0L) delay(80)
+        value =
+            withContext(Dispatchers.Default) {
+                runCatching { BitmapIo.jpegSize(bmp, quality) * 4L }.getOrDefault(0L)
             }
     }
 

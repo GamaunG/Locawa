@@ -7,9 +7,7 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.calculateTargetValue
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.rememberSplineBasedDecay
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.ScrollScope
@@ -43,15 +41,24 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -74,7 +81,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedback
@@ -93,7 +99,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Popup
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -708,42 +713,21 @@ fun HomeScreen(
             floatingActionButton = {
                 when {
                     inSelectionMode -> {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            if (folderId == null && allSelectedFolders) {
-                                SelectionFab(
-                                    icon = folder_off,
-                                    tooltip = stringResource(R.string.selection_dissolve_folder),
-                                    onClick = {
-                                        val ids = selectedIds
-                                        selectedIds = emptySet()
-                                        container.applicationScope.launch {
-                                            container.wallet.dissolveFolders(ids)
-                                        }
-                                    },
-                                )
-                            }
-                            if (canMoveToFolder) {
-                                SelectionFab(
-                                    icon = drive_file_move,
-                                    tooltip = stringResource(R.string.selection_move_to_folder),
-                                    onClick = { showMoveToFolder = true },
-                                )
-                            }
-                            if (folderId == null && allSelectedCards) {
-                                SelectionFab(
-                                    icon = create_new_folder,
-                                    tooltip = stringResource(R.string.selection_create_folder),
-                                    onClick = { showCreateFolder = true },
-                                )
-                            }
-                            SelectionFab(
-                                icon = delete,
-                                tooltip = stringResource(R.string.delete),
-                                containerColor = MaterialTheme.colorScheme.errorContainer,
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                                onClick = { confirmDeleteSelected = true },
-                            )
-                        }
+                        SelectionToolbar(
+                            showDissolve = folderId == null && allSelectedFolders,
+                            showMove = canMoveToFolder,
+                            showCreateFolder = folderId == null && allSelectedCards,
+                            onDissolve = {
+                                val ids = selectedIds
+                                selectedIds = emptySet()
+                                container.applicationScope.launch {
+                                    container.wallet.dissolveFolders(ids)
+                                }
+                            },
+                            onMove = { showMoveToFolder = true },
+                            onCreateFolder = { showCreateFolder = true },
+                            onDelete = { confirmDeleteSelected = true },
+                        )
                     }
                     items.isNotEmpty() -> {
                         AddFabMenu(tooltip = stringResource(R.string.tooltip_add_card), onAction = ::handleAdd)
@@ -977,9 +961,10 @@ fun HomeScreen(
             initialColor = DEFAULT_CARD_COLOR,
             onCreate = { name, content, format, color ->
                 showGenerate = false
-                container.applicationScope.launch {
+                container.applicationScope.launch(Dispatchers.Main.immediate) {
                     val id = container.wallet.addCard(name.orEmpty(), color, folderId)
                     container.wallet.addCode(id, content, format.name)
+                    onOpenCard(id)
                 }
             },
         )
@@ -1241,57 +1226,76 @@ private fun StackDeck(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SelectionFab(
+private fun SelectionToolbar(
+    showDissolve: Boolean,
+    showMove: Boolean,
+    showCreateFolder: Boolean,
+    onDissolve: () -> Unit,
+    onMove: () -> Unit,
+    onCreateFolder: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val hasSecondaryActions = showDissolve || showMove || showCreateFolder
+    HorizontalFloatingToolbar(
+        expanded = hasSecondaryActions,
+        colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
+        floatingActionButton = {
+            TooltipBox(
+                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+                tooltip = { PlainTooltip { Text(stringResource(R.string.delete)) } },
+                state = rememberTooltipState(),
+            ) {
+                FloatingToolbarDefaults.StandardFloatingActionButton(
+                    onClick = onDelete,
+                    modifier = Modifier.fillMaxSize(),
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                ) {
+                    Icon(imageVector = delete, contentDescription = stringResource(R.string.delete))
+                }
+            }
+        },
+    ) {
+        if (showDissolve) {
+            ToolbarIconButton(
+                icon = folder_off,
+                tooltip = stringResource(R.string.selection_dissolve_folder),
+                onClick = onDissolve,
+            )
+        }
+        if (showMove) {
+            ToolbarIconButton(
+                icon = drive_file_move,
+                tooltip = stringResource(R.string.selection_move_to_folder),
+                onClick = onMove,
+            )
+        }
+        if (showCreateFolder) {
+            ToolbarIconButton(
+                icon = create_new_folder,
+                tooltip = stringResource(R.string.selection_create_folder),
+                onClick = onCreateFolder,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ToolbarIconButton(
     icon: ImageVector,
     tooltip: String,
     onClick: () -> Unit,
-    containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
-    contentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
 ) {
-    var showTooltip by remember { mutableStateOf(false) }
-    LaunchedEffect(showTooltip) {
-        if (showTooltip) {
-            delay(2500L)
-            showTooltip = false
-        }
-    }
-    Box {
-        Surface(
-            shape = CircleShape,
-            color = containerColor,
-            contentColor = contentColor,
-            shadowElevation = 6.dp,
-            modifier =
-                Modifier
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .combinedClickable(
-                        onClick = onClick,
-                        onLongClick = { showTooltip = true },
-                        onLongClickLabel = tooltip,
-                    ),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(imageVector = icon, contentDescription = tooltip, modifier = Modifier.size(24.dp))
-            }
-        }
-        if (showTooltip) {
-            Popup(
-                alignment = Alignment.TopCenter,
-                onDismissRequest = { showTooltip = false },
-                offset = IntOffset(0, -with(LocalDensity.current) { 40.dp.roundToPx() }),
-            ) {
-                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.inverseSurface, shadowElevation = 4.dp) {
-                    Text(
-                        text = tooltip,
-                        color = MaterialTheme.colorScheme.inverseOnSurface,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    )
-                }
-            }
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+        tooltip = { PlainTooltip { Text(tooltip) } },
+        state = rememberTooltipState(),
+    ) {
+        IconButton(onClick = onClick) {
+            Icon(imageVector = icon, contentDescription = tooltip)
         }
     }
 }

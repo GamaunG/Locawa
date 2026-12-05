@@ -7,6 +7,7 @@ import androidx.exifinterface.media.ExifInterface
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.OutputStream
 import java.util.Locale
 
 /** Decoding with EXIF orientation and bounded resolution; JPEG encoding helpers. */
@@ -88,6 +89,30 @@ object BitmapIo {
         val bos = ByteArrayOutputStream()
         bitmap.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(30, 100), bos)
         return bos.toByteArray()
+    }
+
+    /** Measures the JPEG byte size of [bitmap] without allocating an intermediate buffer. */
+    fun jpegSize(
+        bitmap: Bitmap,
+        quality: Int,
+    ): Long {
+        var count = 0L
+        val out =
+            object : OutputStream() {
+                override fun write(b: Int) {
+                    count++
+                }
+
+                override fun write(
+                    b: ByteArray,
+                    off: Int,
+                    len: Int,
+                ) {
+                    count += len
+                }
+            }
+        bitmap.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(30, 100), out)
+        return count
     }
 
     fun writeJpeg(

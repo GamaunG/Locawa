@@ -71,7 +71,7 @@
     <string name="card_title">Card</string>
     <string name="card_name_hint">Card name</string>
     <string name="card_no_codes">No codes</string>
-    <string name="card_no_codes_hint">Add a code with the button below</string>
+    <string name="card_no_codes_hint">Add a code from a photo or generate one</string>
     <string name="card_delete">Delete card</string>
     <string name="card_delete_message">The card with all its codes and photos will be deleted.</string>
     <string name="card_add_shortcut">Add to home screen</string>

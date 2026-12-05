@@ -30,11 +30,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
@@ -258,13 +258,17 @@ fun EditorCanvas(
             )
         }
 
-        val selection =
-            Path().apply {
-                val points = (0 until 4).map(::corner)
-                moveTo(points[0].x, points[0].y)
-                for (i in 1 until 4) lineTo(points[i].x, points[i].y)
-                close()
-            }
+        val selection = remember { Path() }
+        selection.reset()
+        val p0 = corner(0)
+        val p1 = corner(1)
+        val p2 = corner(2)
+        val p3 = corner(3)
+        selection.moveTo(p0.x, p0.y)
+        selection.lineTo(p1.x, p1.y)
+        selection.lineTo(p2.x, p2.y)
+        selection.lineTo(p3.x, p3.y)
+        selection.close()
 
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawImage(
@@ -274,9 +278,13 @@ fun EditorCanvas(
                 dstOffset = IntOffset(geom.origin.x.roundToInt(), geom.origin.y.roundToInt()),
                 dstSize = IntSize(geom.drawSize.width.roundToInt(), geom.drawSize.height.roundToInt()),
             )
-            val outside = Path()
-            outside.op(Path().apply { addRect(Rect(geom.origin, geom.drawSize)) }, selection, PathOperation.Difference)
-            clipPath(outside) { drawRect(Color.Black.copy(alpha = 0.45f)) }
+            clipPath(selection, ClipOp.Difference) {
+                drawRect(
+                    Color.Black.copy(alpha = 0.45f),
+                    topLeft = geom.origin,
+                    size = geom.drawSize,
+                )
+            }
             drawPath(selection, Color.White, style = Stroke(width = 2.dp.toPx(), pathEffect = dash))
         }
 

@@ -233,6 +233,13 @@ fun LocawaApp(
                     cardId = entry.arguments?.getLong("cardId") ?: Routes.CARD_NEW,
                     folderId = entry.arguments?.getLong("folderId")?.takeIf { it >= 0 },
                     onDone = { entry.safeBackOrExit() },
+                    onCardCreated = { newCardId ->
+                        if (navController.currentBackStackEntry == entry) {
+                            navController.navigate(Routes.card(newCardId)) {
+                                popUpTo(entry.destination.id) { inclusive = true }
+                            }
+                        }
+                    },
                 )
             }
         }

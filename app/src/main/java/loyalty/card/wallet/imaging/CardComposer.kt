@@ -9,6 +9,7 @@ import loyalty.card.wallet.data.BackgroundType
 import loyalty.card.wallet.data.BlurMethod
 import loyalty.card.wallet.data.CARD_RATIO
 import loyalty.card.wallet.data.PhotoEdit
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -18,7 +19,7 @@ object CardComposer {
     val OUTPUT_HEIGHT = (OUTPUT_WIDTH / CARD_RATIO).roundToInt()
     const val ORIGINAL_MAX_EDGE = 2048
     const val SCAN_MAX_EDGE = 1200
-    const val PREVIEW_MAX_EDGE = 640
+    const val PREVIEW_MAX_EDGE = 960
 
     private const val AUTO_FILL_MAX_RATIO_DELTA = 1.10f
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
@@ -29,7 +30,7 @@ object CardComposer {
         edit: PhotoEdit,
         maxEdge: Int,
     ): Bitmap {
-        if (edit.quad.isEmpty()) {
+        if (edit.quad.isEmpty() || isDefaultQuad(edit.quad)) {
             // Untouched perspective: a plain high-quality scale avoids a resampling pass.
             val edge = max(src.width, src.height)
             val base =
@@ -86,6 +87,15 @@ object CardComposer {
             val limit = if (i % 2 == 0) src.width.toFloat() else src.height.toFloat()
             (q[i] * limit).coerceIn(0f, limit)
         }
+    }
+
+    private fun isDefaultQuad(q: List<Float>): Boolean {
+        if (q.size != 8) return false
+        val def = floatArrayOf(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f)
+        for (i in 0 until 8) {
+            if (abs(q[i] - def[i]) > 1e-4f) return false
+        }
+        return true
     }
 
     /** Draws [card] into an [outW] x [outH] canvas over [background]. */
@@ -184,16 +194,16 @@ object CardComposer {
             val stripW = max(4, (card.width * 0.03f).roundToInt())
             val left = blurredStrip(Bitmap.createBitmap(card, 0, 0, stripW, card.height), 8, 160, radius)
             val right = blurredStrip(Bitmap.createBitmap(card, card.width - stripW, 0, stripW, card.height), 8, 160, radius)
-            canvas.drawBitmap(left, null, RectF(0f, 0f, fit.left, outH.toFloat()), paint)
-            canvas.drawBitmap(right, null, RectF(fit.right, 0f, outW.toFloat(), outH.toFloat()), paint)
+            canvas.drawBitmap(left, null, RectF(0f, 0f, fit.left + 1f, outH.toFloat()), paint)
+            canvas.drawBitmap(right, null, RectF(fit.right - 1f, 0f, outW.toFloat(), outH.toFloat()), paint)
             left.recycle()
             right.recycle()
         } else if (fit.top > 0.5f) {
             val stripH = max(4, (card.height * 0.03f).roundToInt())
             val top = blurredStrip(Bitmap.createBitmap(card, 0, 0, card.width, stripH), 160, 8, radius)
             val bottom = blurredStrip(Bitmap.createBitmap(card, 0, card.height - stripH, card.width, stripH), 160, 8, radius)
-            canvas.drawBitmap(top, null, RectF(0f, 0f, outW.toFloat(), fit.top), paint)
-            canvas.drawBitmap(bottom, null, RectF(0f, fit.bottom, outW.toFloat(), outH.toFloat()), paint)
+            canvas.drawBitmap(top, null, RectF(0f, 0f, outW.toFloat(), fit.top + 1f), paint)
+            canvas.drawBitmap(bottom, null, RectF(0f, fit.bottom - 1f, outW.toFloat(), outH.toFloat()), paint)
             top.recycle()
             bottom.recycle()
         }
