@@ -4,18 +4,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -36,11 +32,12 @@ import loyalty.card.wallet.barcode.BarcodeGenerator
 import loyalty.card.wallet.barcode.CodeProblem
 import loyalty.card.wallet.barcode.CodeValidator
 import loyalty.card.wallet.barcode.GENERATABLE_FORMATS
+import loyalty.card.wallet.data.CardAppearance
 import loyalty.card.wallet.ui.components.AppDialog
 import loyalty.card.wallet.ui.components.AppSelectField
 import loyalty.card.wallet.ui.components.AppTextField
 import loyalty.card.wallet.ui.components.AppTextFieldDone
-import loyalty.card.wallet.ui.components.ColorSwatchPicker
+import loyalty.card.wallet.ui.components.CardAppearancePicker
 import loyalty.card.wallet.ui.components.DialogButton
 
 fun barcodeFormatName(format: BarcodeFormat): Int =
@@ -72,13 +69,13 @@ fun codeProblemText(problem: CodeProblem?): String? =
         CodeProblem.CHECK_DIGIT -> stringResource(R.string.code_problem_check_digit)
     }
 
-/** Dialog for a manually entered code; optionally names a new card and picks its color. */
+/** Dialog for a manually entered code; optionally names a new card and picks its appearance. */
 @Composable
 fun GenerateCodeDialog(
     onDismiss: () -> Unit,
-    onCreate: (name: String?, content: String, format: BarcodeFormat, color: Long) -> Unit,
+    onCreate: (name: String?, content: String, format: BarcodeFormat, appearance: CardAppearance) -> Unit,
     showNameAndColor: Boolean,
-    initialColor: Long,
+    initialAppearance: CardAppearance = CardAppearance(),
     initialContent: String = "",
     initialFormat: BarcodeFormat = BarcodeFormat.QR_CODE,
     title: String = stringResource(R.string.generate_title),
@@ -87,7 +84,7 @@ fun GenerateCodeDialog(
     var name by remember { mutableStateOf("") }
     var content by remember { mutableStateOf(initialContent) }
     var format by remember { mutableStateOf(initialFormat) }
-    var color by remember { mutableLongStateOf(initialColor) }
+    var appearance by remember { mutableStateOf(initialAppearance) }
     val (normalized, problem) = CodeValidator.normalize(format, content)
     val problemText = codeProblemText(problem)
     val nameFocusRequester = remember { FocusRequester() }
@@ -108,11 +105,13 @@ fun GenerateCodeDialog(
             DialogButton(
                 text = confirmText,
                 enabled = problem == null,
-                onClick = { onCreate(name.ifBlank { null }, normalized, format, color) },
+                onClick = { onCreate(name.ifBlank { null }, normalized, format, appearance) },
             ),
         dismiss = DialogButton(text = stringResource(R.string.cancel)),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             if (showNameAndColor) {
                 AppTextField(
                     value = name,
@@ -128,7 +127,7 @@ fun GenerateCodeDialog(
                 onValueChange = { content = it },
                 onDone = {
                     if (problem == null) {
-                        onCreate(name.ifBlank { null }, normalized, format, color)
+                        onCreate(name.ifBlank { null }, normalized, format, appearance)
                         onDismiss()
                     }
                 },
@@ -163,18 +162,14 @@ fun GenerateCodeDialog(
             )
             CodePreview(normalized, format, problem == null)
             if (showNameAndColor) {
-                Text(
-                    text = stringResource(R.string.generate_color_label),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                ColorSwatchPicker(
-                    selected = color,
-                    onSelect = { color = it },
-                    customTitle = stringResource(R.string.generate_color_label),
+                CardAppearancePicker(
+                    appearance = appearance,
+                    onChange = { appearance = it },
+                    previewName = name,
+                    customColorTitle = stringResource(R.string.generate_color_label),
                     confirmText = stringResource(R.string.ok),
                     cancelText = stringResource(R.string.cancel),
+                    showLargePreview = false,
                 )
             }
         }

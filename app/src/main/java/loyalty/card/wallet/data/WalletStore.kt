@@ -141,6 +141,7 @@ class WalletStore(
         name: String,
         color: Long,
         folderId: Long? = null,
+        appearance: CardAppearance = CardAppearance(color = color),
     ): Long {
         var id = 0L
         update {
@@ -155,7 +156,10 @@ class WalletStore(
                         Card(
                             id = id,
                             name = resolvedName,
-                            color = color,
+                            color = appearance.color,
+                            style = appearance.style,
+                            accentColor = appearance.accentColor,
+                            effectStrength = appearance.effectStrength.coerceIn(10, 100),
                             folderId = parent,
                             sortIndex = nextIndex(it.itemsIn(parent)),
                             createdAt = System.currentTimeMillis(),
@@ -170,10 +174,26 @@ class WalletStore(
         name: String,
     ) = update { d -> d.copy(cards = d.cards.map { if (it.id == id) it.copy(name = name) else it }) }
 
-    suspend fun setCardColor(
+    suspend fun setCardAppearance(
         id: Long,
-        color: Long,
-    ) = update { d -> d.copy(cards = d.cards.map { if (it.id == id) it.copy(color = color) else it }) }
+        appearance: CardAppearance,
+    ) = update { d ->
+        d.copy(
+            cards =
+                d.cards.map {
+                    if (it.id == id) {
+                        it.copy(
+                            color = appearance.color,
+                            style = appearance.style,
+                            accentColor = appearance.accentColor,
+                            effectStrength = appearance.effectStrength.coerceIn(10, 100),
+                        )
+                    } else {
+                        it
+                    }
+                },
+        )
+    }
 
     /**
      * Deletes a card, or a folder together with everything inside it. When the

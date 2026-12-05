@@ -55,6 +55,10 @@
     <string name="create_folder_confirm">Создать</string>
     <string name="move_to_folder_title">Перенести в папку</string>
     <string name="move_to_main_screen">Главный экран</string>
+    <string name="move_to_folder_prompt">Выберите папку</string>
+    <string name="move_to_main_screen_action">Перенести на главный экран</string>
+    <string name="move_only_main_hint">Нажмите на панель сверху, чтобы перенести карты на главный экран</string>
+
 
 
     <!-- Generate code -->
@@ -91,6 +95,17 @@
     <string name="card_photos">Фото</string>
     <string name="card_view">Вид карты</string>
     <string name="card_color_title">Цвет карты</string>
+    <string name="card_appearance_title">Вид карты</string>
+    <string name="card_style_label">Стиль</string>
+    <string name="card_style_solid">Сплошной</string>
+    <string name="card_style_gradient">Градиент</string>
+    <string name="card_style_glow">Свечение</string>
+    <string name="card_style_pill">Плашка</string>
+    <string name="card_style_rings">Круги</string>
+    <string name="card_style_stripe">Полоса</string>
+    <string name="card_effect_color_label">Цвет эффекта</string>
+    <string name="card_effect_color_auto">Авто</string>
+    <string name="card_effect_strength">Интенсивность</string>
     <string name="photo_delete">Удалить фото</string>
     <string name="photo_delete_message">Фото будет удалено вместе с кодами, распознанными на нём.</string>
     <string name="photo_make_cover">Сделать обложкой</string>
@@ -154,6 +169,7 @@
     <string name="backup_export_title">Экспорт</string>
     <string name="backup_import_title">Импорт</string>
     <string name="backup_section_settings">Настройки</string>
+    <string name="backup_export_settings_desc">Тема, цвета и параметры отображения</string>
     <string name="backup_section_cards">Карты</string>
     <string name="backup_select_all">Выбрать все</string>
     <string name="backup_deselect_all">Снять выбор</string>

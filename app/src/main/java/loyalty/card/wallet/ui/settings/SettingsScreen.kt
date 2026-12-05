@@ -94,9 +94,11 @@ fun SettingsScreen(
                     snackbar.showSnackbar(context.getString(R.string.backup_invalid))
                     return@launch
                 }
-                val info = withContext(Dispatchers.IO) { runCatching { Backup.inspect(tmp) }.getOrNull() }
+                val previewDir = File(context.cacheDir, "import-preview-${System.currentTimeMillis()}")
+                val info = withContext(Dispatchers.IO) { runCatching { Backup.inspect(tmp, previewDir) }.getOrNull() }
                 if (info == null) {
                     tmp.delete()
+                    previewDir.deleteRecursively()
                     snackbar.showSnackbar(context.getString(R.string.backup_invalid))
                 } else {
                     pendingImport = tmp to info
@@ -278,7 +280,7 @@ fun SettingsScreen(
     if (showExport) {
         ExportDialog(
             container = container,
-            cards = (wallet ?: WalletData()).itemsIn(null),
+            data = wallet ?: WalletData(),
             onDismiss = { showExport = false },
             onExported = {
                 showExport = false

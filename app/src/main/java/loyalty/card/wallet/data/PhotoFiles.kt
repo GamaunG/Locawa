@@ -8,9 +8,14 @@ import java.util.UUID
 
 /** Photo files live in their own directory; the wallet keeps file names only. */
 class PhotoFiles(
-    context: Context,
+    val dir: File,
+    create: Boolean = true,
 ) {
-    val dir: File = File(context.filesDir, DIR).apply { mkdirs() }
+    init {
+        if (create) dir.mkdirs()
+    }
+
+    constructor(context: Context) : this(File(context.filesDir, DIR), create = true)
 
     fun newName(): String = "p-${UUID.randomUUID()}.jpg"
 

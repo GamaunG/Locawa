@@ -25,20 +25,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -75,7 +70,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -96,6 +90,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -111,7 +106,6 @@ import loyalty.card.wallet.AppContainer
 import loyalty.card.wallet.R
 import loyalty.card.wallet.data.CARD_RATIO
 import loyalty.card.wallet.data.Card
-import loyalty.card.wallet.data.DEFAULT_CARD_COLOR
 import loyalty.card.wallet.data.DisplayMode
 import loyalty.card.wallet.data.Photo
 import loyalty.card.wallet.data.PhotoFiles
@@ -190,9 +184,9 @@ fun HomeScreen(
     val photoActions = rememberPhotoActions(onReady = onPhotoReady)
 
     var selectedIds by remember(folderId) { mutableStateOf<Set<Long>>(emptySet()) }
+    var moveMode by remember(folderId) { mutableStateOf(false) }
     var confirmDeleteSelected by remember { mutableStateOf(false) }
     var showCreateFolder by remember { mutableStateOf(false) }
-    var showMoveToFolder by remember { mutableStateOf(false) }
     var leftFolder by remember(folderId) { mutableStateOf(false) }
 
     fun leaveFolderOnce() {
@@ -216,16 +210,30 @@ fun HomeScreen(
         }
     val currentItemsState = rememberUpdatedState(items)
 
-    LaunchedEffect(rawItems) {
+    val availableFolders =
+        remember(wallet, folderId) {
+            wallet
+                ?.cards
+                ?.filter { it.isFolder && it.id != folderId }
+                ?.sortedBy { it.sortIndex }
+                .orEmpty()
+        }
+
+    LaunchedEffect(rawItems, availableFolders) {
         if (selectedIds.isNotEmpty()) {
             val valid = rawItems.map { it.id }.toSet()
             val filtered = selectedIds.intersect(valid)
             if (filtered != selectedIds) selectedIds = filtered
+            if (filtered.isEmpty()) moveMode = false
+        }
+        if (moveMode && folderId == null && availableFolders.isEmpty()) {
+            moveMode = false
         }
     }
 
     val inSelectionMode = selectedIds.isNotEmpty()
-    BackHandler(enabled = inSelectionMode) { selectedIds = emptySet() }
+    BackHandler(enabled = inSelectionMode && !moveMode) { selectedIds = emptySet() }
+    BackHandler(enabled = moveMode) { moveMode = false }
 
     // Pre-index covers and folder collages once per wallet change so drag/scroll frames avoid O(N) filtering and sorting.
     val coversByCard =
@@ -277,6 +285,17 @@ fun HomeScreen(
         remember(items, dd.draggingId, previewIndex) {
             moveToIndex(items, dd.draggingId, previewIndex)
         }
+    val moveTargets =
+        remember(moveMode, folderId, displayed, availableFolders) {
+            if (!moveMode) {
+                emptyList()
+            } else if (folderId == null) {
+                displayed.filter { it.isFolder }
+            } else {
+                availableFolders
+            }
+        }
+    val shownItems = if (moveMode) moveTargets else displayed
 
     val displayedIds = remember(displayed) { displayed.map { it.id } }
     var lastGridOrder by remember(folderId) { mutableStateOf(displayedIds) }
@@ -284,7 +303,7 @@ fun HomeScreen(
         if (displayedIds != lastGridOrder) {
             // Keep the viewport anchored by index during drag/drop so moving the first
             // visible item does not make LazyVerticalGrid jump the scroll after its key.
-            if (settings.displayMode == DisplayMode.GRID && (dd.isActive || pendingOrder != null || pendingHiddenIds.isNotEmpty())) {
+            if (!moveMode && settings.displayMode == DisplayMode.GRID && (dd.isActive || pendingOrder != null || pendingHiddenIds.isNotEmpty())) {
                 val maxIdx = (displayedIds.size - 1).coerceAtLeast(0)
                 gridState.requestScrollToItem(
                     gridState.firstVisibleItemIndex.coerceAtMost(maxIdx),
@@ -545,6 +564,16 @@ fun HomeScreen(
         }
     }
 
+    fun moveSelectedTo(targetFolderId: Long?) {
+        val ids = selectedIds
+        moveMode = false
+        selectedIds = emptySet()
+        container.applicationScope.launch(Dispatchers.Main.immediate) {
+            val dissolved = container.wallet.moveCards(ids, targetFolderId)
+            if (folderId != null && folderId in dissolved) leaveFolderOnce()
+        }
+    }
+
     fun handleAdd(action: AddAction) {
         when (action) {
             AddAction.TAKE_PHOTO -> photoActions.takePhoto()
@@ -556,14 +585,6 @@ fun HomeScreen(
     val selectedItems = items.filter { it.id in selectedIds }
     val allSelectedCards = selectedItems.isNotEmpty() && selectedItems.all { !it.isFolder }
     val allSelectedFolders = selectedItems.isNotEmpty() && selectedItems.all { it.isFolder }
-    val availableFolders =
-        remember(wallet, folderId) {
-            wallet
-                ?.cards
-                ?.filter { it.isFolder && it.id != folderId }
-                ?.sortedBy { it.sortIndex }
-                .orEmpty()
-        }
     val canMoveToFolder = allSelectedCards && (folderId != null || availableFolders.isNotEmpty())
     val draggingInFolder = folderId != null && dd.isActive
 
@@ -604,6 +625,64 @@ fun HomeScreen(
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         },
                                 ),
+                            modifier = barModifier,
+                        )
+                    }
+                    moveMode && folderId != null -> {
+                        TopAppBar(
+                            navigationIcon = {
+                                TooltipIconButton(
+                                    onClick = { moveMode = false },
+                                    tooltip = stringResource(R.string.back),
+                                ) {
+                                    Icon(arrow_back, contentDescription = stringResource(R.string.back))
+                                }
+                            },
+                            title = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = folder_off,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.move_to_main_screen_action),
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            },
+                            colors =
+                                TopAppBarDefaults.topAppBarColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    navigationIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                ),
+                            modifier = barModifier.clickable { moveSelectedTo(null) },
+                        )
+                    }
+                    moveMode -> {
+                        TopAppBar(
+                            navigationIcon = {
+                                TooltipIconButton(
+                                    onClick = { moveMode = false },
+                                    tooltip = stringResource(R.string.back),
+                                ) {
+                                    Icon(arrow_back, contentDescription = stringResource(R.string.back))
+                                }
+                            },
+                            title = {
+                                Text(
+                                    text = stringResource(R.string.move_to_folder_prompt),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
                             modifier = barModifier,
                         )
                     }
@@ -731,6 +810,7 @@ fun HomeScreen(
             },
             floatingActionButton = {
                 when {
+                    moveMode -> {}
                     inSelectionMode -> {
                         SelectionToolbar(
                             showDissolve = folderId == null && allSelectedFolders,
@@ -743,7 +823,7 @@ fun HomeScreen(
                                     container.wallet.dissolveFolders(ids)
                                 }
                             },
-                            onMove = { showMoveToFolder = true },
+                            onMove = { moveMode = true },
                             onCreateFolder = { showCreateFolder = true },
                             onDelete = { confirmDeleteSelected = true },
                         )
@@ -762,7 +842,7 @@ fun HomeScreen(
                         .fillMaxSize()
                         .padding(padding),
             ) {
-                if (wallet != null && items.isEmpty()) EmptyState(onAction = { handleAdd(it) })
+                if (wallet != null && !moveMode && items.isEmpty()) EmptyState(onAction = { handleAdd(it) })
 
                 val contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp)
                 val listModifier =
@@ -772,7 +852,31 @@ fun HomeScreen(
                 val data = wallet
                 // An empty scrollable list still occupies this box and wins hit testing,
                 // which would swallow taps on the empty-state buttons underneath it.
-                if (data != null && items.isNotEmpty()) {
+                if (data != null && moveMode && shownItems.isEmpty() && folderId != null) {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = folder_off,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(56.dp),
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            text = stringResource(R.string.move_only_main_hint),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(20.dp))
+                        FilledTonalButton(onClick = { moveSelectedTo(null) }) {
+                            Text(stringResource(R.string.move_to_main_screen_action))
+                        }
+                    }
+                } else if (data != null && shownItems.isNotEmpty()) {
                     when (settings.displayMode) {
                         DisplayMode.GRID -> {
                             LazyVerticalGrid(
@@ -834,7 +938,7 @@ fun HomeScreen(
                                         }
                                     },
                                 content = {
-                                    itemsIndexed(displayed, key = { _, item -> item.id }) { index, item ->
+                                    itemsIndexed(shownItems, key = { _, item -> item.id }) { index, item ->
                                         val meta = if (item.isFolder) folderMeta[item.id] else null
                                         Box(
                                             modifier = Modifier.animateItem().fillMaxWidth(),
@@ -859,20 +963,28 @@ fun HomeScreen(
                                                     dd = dd,
                                                     highlighted = folderTargetId == item.id && dd.draggingId != item.id,
                                                     showCardNames = settings.showCardNames,
-                                                    selectionMode = inSelectionMode,
-                                                    selected = item.id in selectedIds,
+                                                    selectionMode = inSelectionMode && !moveMode,
+                                                    selected = !moveMode && item.id in selectedIds,
+                                                    dragEnabled = !inSelectionMode && !moveMode,
                                                     onClick = {
-                                                        if (inSelectionMode) {
-                                                            selectedIds =
-                                                                if (item.id in selectedIds) {
-                                                                    selectedIds - item.id
-                                                                } else {
-                                                                    selectedIds + item.id
-                                                                }
-                                                        } else if (item.isFolder) {
-                                                            onOpenFolder(item.id)
-                                                        } else {
-                                                            onOpenCard(item.id)
+                                                        when {
+                                                            moveMode -> {
+                                                                moveSelectedTo(item.id)
+                                                            }
+                                                            inSelectionMode -> {
+                                                                selectedIds =
+                                                                    if (item.id in selectedIds) {
+                                                                        selectedIds - item.id
+                                                                    } else {
+                                                                        selectedIds + item.id
+                                                                    }
+                                                            }
+                                                            item.isFolder -> {
+                                                                onOpenFolder(item.id)
+                                                            }
+                                                            else -> {
+                                                                onOpenCard(item.id)
+                                                            }
                                                         }
                                                     },
                                                     onDragStarted = {
@@ -893,7 +1005,7 @@ fun HomeScreen(
                         }
                         DisplayMode.STACK -> {
                             StackDeck(
-                                items = displayed,
+                                items = shownItems,
                                 stackState = stackState,
                                 dd = dd,
                                 coversByCard = coversByCard,
@@ -901,20 +1013,28 @@ fun HomeScreen(
                                 photoFiles = container.wallet.photos,
                                 folderTargetId = folderTargetId,
                                 showCardNames = settings.showCardNames,
-                                selectionMode = inSelectionMode,
-                                selectedIds = selectedIds,
+                                selectionMode = inSelectionMode && !moveMode,
+                                selectedIds = if (moveMode) emptySet() else selectedIds,
+                                dragEnabled = !inSelectionMode && !moveMode,
                                 onItemClick = { item ->
-                                    if (inSelectionMode) {
-                                        selectedIds =
-                                            if (item.id in selectedIds) {
-                                                selectedIds - item.id
-                                            } else {
-                                                selectedIds + item.id
-                                            }
-                                    } else if (item.isFolder) {
-                                        onOpenFolder(item.id)
-                                    } else {
-                                        onOpenCard(item.id)
+                                    when {
+                                        moveMode -> {
+                                            moveSelectedTo(item.id)
+                                        }
+                                        inSelectionMode -> {
+                                            selectedIds =
+                                                if (item.id in selectedIds) {
+                                                    selectedIds - item.id
+                                                } else {
+                                                    selectedIds + item.id
+                                                }
+                                        }
+                                        item.isFolder -> {
+                                            onOpenFolder(item.id)
+                                        }
+                                        else -> {
+                                            onOpenCard(item.id)
+                                        }
                                     }
                                 },
                                 onDragStarted = { item ->
@@ -983,11 +1103,10 @@ fun HomeScreen(
         GenerateCodeDialog(
             onDismiss = { showGenerate = false },
             showNameAndColor = true,
-            initialColor = DEFAULT_CARD_COLOR,
-            onCreate = { name, content, format, color ->
+            onCreate = { name, content, format, appearance ->
                 showGenerate = false
                 container.applicationScope.launch(Dispatchers.Main.immediate) {
-                    val id = container.wallet.addCard(name.orEmpty(), color, folderId)
+                    val id = container.wallet.addCard(name.orEmpty(), appearance.color, folderId, appearance)
                     container.wallet.addCode(id, content, format.name)
                     onOpenCard(id)
                 }
@@ -1035,24 +1154,6 @@ fun HomeScreen(
                 selectedIds = emptySet()
                 container.applicationScope.launch {
                     container.wallet.createFolderWithCards(name, ids)
-                }
-            },
-        )
-    }
-
-    if (showMoveToFolder) {
-        MoveToFolderDialog(
-            folders = availableFolders,
-            folderCounts = folderMeta.mapValues { it.value.first },
-            showMainScreen = folderId != null,
-            onDismiss = { showMoveToFolder = false },
-            onSelect = { targetFolderId ->
-                val ids = selectedIds
-                showMoveToFolder = false
-                selectedIds = emptySet()
-                container.applicationScope.launch(Dispatchers.Main.immediate) {
-                    val dissolved = container.wallet.moveCards(ids, targetFolderId)
-                    if (folderId != null && folderId in dissolved) leaveFolderOnce()
                 }
             },
         )
@@ -1121,6 +1222,7 @@ private fun StackDeck(
     showCardNames: Boolean,
     selectionMode: Boolean,
     selectedIds: Set<Long>,
+    dragEnabled: Boolean,
     onItemClick: (Card) -> Unit,
     onDragStarted: (Card) -> Unit,
     onDrop: (DragResult<Long>) -> Unit,
@@ -1238,6 +1340,7 @@ private fun StackDeck(
                                 showCardNames = showCardNames,
                                 selectionMode = selectionMode,
                                 selected = item.id in selectedIds,
+                                dragEnabled = dragEnabled,
                                 onClick = { onItemClick(item) },
                                 onDragStarted = { onDragStarted(item) },
                                 onDrop = onDrop,
@@ -1354,73 +1457,6 @@ private fun CreateFolderDialog(
     }
 }
 
-@Composable
-private fun MoveToFolderDialog(
-    folders: List<Card>,
-    folderCounts: Map<Long, Int>,
-    showMainScreen: Boolean,
-    onDismiss: () -> Unit,
-    onSelect: (Long?) -> Unit,
-) {
-    AppDialog(
-        onDismiss = onDismiss,
-        title = stringResource(R.string.move_to_folder_title),
-        dismiss = DialogButton(text = stringResource(R.string.cancel)),
-    ) {
-        LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
-            if (showMainScreen) {
-                item(key = "root") {
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { onSelect(null) }
-                                .padding(horizontal = 8.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(folder_off, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            text = stringResource(R.string.move_to_main_screen),
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                }
-            }
-            items(folders, key = { it.id }) { target ->
-                val count = folderCounts[target.id] ?: 0
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onSelect(target.id) }
-                            .padding(horizontal = 8.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(folder_icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        text = target.name.ifBlank { stringResource(R.string.folder_default_name) },
-                        style = MaterialTheme.typography.bodyLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = pluralStringResource(R.plurals.card_count, count, count),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-    }
-}
-
 private fun hapticTick(haptics: HapticFeedback) {
     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
 }
@@ -1470,6 +1506,7 @@ private fun TileItem(
     showCardNames: Boolean,
     selectionMode: Boolean,
     selected: Boolean,
+    dragEnabled: Boolean,
     onClick: () -> Unit,
     onDragStarted: () -> Unit,
     onDrop: (DragResult<Long>) -> Unit,
@@ -1499,7 +1536,7 @@ private fun TileItem(
                     slotIndex = slotIndex,
                     freezeSlotsWhileActive = true,
                     maxSlotHeightPx = maxSlotHeightPx,
-                    enabled = !selectionMode,
+                    enabled = dragEnabled,
                     onDragStarted = onDragStarted,
                     onDrop = onDrop,
                     onCancel = onCancel,

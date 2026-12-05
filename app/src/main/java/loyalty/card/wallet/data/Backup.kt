@@ -58,6 +58,8 @@ object Backup {
         val schemaVersion: Int,
         val hasSettings: Boolean,
         val cards: List<Card>,
+        val coverPhotos: List<Photo> = emptyList(),
+        val previewDir: File? = null,
         val unsupportedSchema: Boolean,
     )
 
@@ -81,17 +83,60 @@ object Backup {
         }
     }
 
-    fun inspect(archive: File): ArchiveInfo? {
+    fun inspect(
+        archive: File,
+        previewDir: File? = null,
+    ): ArchiveInfo? {
         val manifest = readEntry(archive, MANIFEST) ?: return null
         val m = runCatching { json.decodeFromString(Manifest.serializer(), manifest) }.getOrNull() ?: return null
         if (m.format != FORMAT) return null
+        val unsupported = m.schemaVersion > SCHEMA_VERSION
         val wallet =
-            readEntry(archive, WALLET)?.let { runCatching { json.decodeFromString(WalletExport.serializer(), it) }.getOrNull() }
+            if (unsupported) {
+                null
+            } else {
+                readEntry(archive, WALLET)?.let { runCatching { json.decodeFromString(WalletExport.serializer(), it) }.getOrNull() }
+            }
+        val coverPhotos =
+            wallet
+                ?.photos
+                ?.groupBy { it.cardId }
+                ?.mapNotNull { (_, list) -> list.minByOrNull { it.sortIndex } }
+                .orEmpty()
+        var activePreviewDir: File? = null
+        val extractedCovers = mutableListOf<Photo>()
+        if (!unsupported && previewDir != null && coverPhotos.isNotEmpty()) {
+            val byEntry = coverPhotos.associateBy { PHOTOS_DIR + "${it.id}.jpg" }
+            try {
+                ZipInputStream(FileInputStream(archive).buffered()).use { zip ->
+                    var entry: ZipEntry? = zip.nextEntry
+                    while (entry != null) {
+                        val photo = if (!entry.isDirectory) byEntry[entry.name] else null
+                        if (photo != null) {
+                            if (activePreviewDir == null) {
+                                previewDir.mkdirs()
+                                activePreviewDir = previewDir
+                            }
+                            val fileName = "${photo.id}.jpg"
+                            File(previewDir, fileName).outputStream().use { zip.copyTo(it) }
+                            extractedCovers += photo.copy(file = fileName)
+                        }
+                        zip.closeEntry()
+                        entry = zip.nextEntry
+                    }
+                }
+            } catch (e: Exception) {
+                previewDir.deleteRecursively()
+                throw e
+            }
+        }
         return ArchiveInfo(
             schemaVersion = m.schemaVersion,
             hasSettings = m.hasSettings,
             cards = wallet?.cards?.sortedWith(compareBy({ it.isFolder }, { it.sortIndex })) ?: emptyList(),
-            unsupportedSchema = m.schemaVersion > SCHEMA_VERSION,
+            coverPhotos = extractedCovers,
+            previewDir = activePreviewDir,
+            unsupportedSchema = unsupported,
         )
     }
 
@@ -105,18 +150,22 @@ object Backup {
     ) {
         var export = WalletExport(data.cards, data.codes, data.photos)
         scope.cardIds?.let { selected ->
-            val folderIds =
-                data.cards
-                    .filter { it.id in selected && !it.isFolder }
-                    .mapNotNull { it.folderId }
-                    .toSet()
-            // Selecting a folder means exporting it with all of its cards.
-            val innerCardIds =
+            // Selecting a folder explicitly exports it with all of its cards.
+            val explicitFolderCards =
                 data.cards
                     .filter { !it.isFolder && it.folderId in selected }
                     .map { it.id }
                     .toSet()
-            val cardIds = selected + folderIds + innerCardIds
+            val selectedCards = (selected + explicitFolderCards).filter { data.card(it)?.isFolder == false }.toSet()
+            // Keep a folder only when at least two of its cards are exported;
+            // a single selected card becomes a standalone root card instead of a 1-card folder.
+            val folderIds =
+                data.cards
+                    .filter { it.id in selectedCards && it.folderId != null }
+                    .groupBy { it.folderId!! }
+                    .filterValues { it.size >= 2 }
+                    .keys
+            val cardIds = selectedCards + folderIds
             val photoIds =
                 data.photos
                     .filter { it.cardId in cardIds }
@@ -124,7 +173,10 @@ object Backup {
                     .toSet()
             export =
                 WalletExport(
-                    cards = data.cards.filter { it.id in cardIds },
+                    cards =
+                        data.cards
+                            .filter { it.id in cardIds }
+                            .map { c -> if (!c.isFolder && c.folderId != null && c.folderId !in folderIds) c.copy(folderId = null) else c },
                     codes = data.codes.filter { it.cardId in cardIds && (it.photoId == null || it.photoId in photoIds) },
                     photos = data.photos.filter { it.id in photoIds },
                 )

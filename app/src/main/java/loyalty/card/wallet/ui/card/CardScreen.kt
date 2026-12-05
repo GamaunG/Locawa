@@ -112,7 +112,7 @@ import loyalty.card.wallet.ui.components.AppDialog
 import loyalty.card.wallet.ui.components.AppDropdownMenu
 import loyalty.card.wallet.ui.components.AppDropdownMenuItem
 import loyalty.card.wallet.ui.components.AppSnackbarHost
-import loyalty.card.wallet.ui.components.ColorSwatchPicker
+import loyalty.card.wallet.ui.components.CardAppearancePicker
 import loyalty.card.wallet.ui.components.ConfirmDestructiveDialog
 import loyalty.card.wallet.ui.components.DialogButton
 import loyalty.card.wallet.ui.components.EditableAppBarTitle
@@ -841,7 +841,6 @@ fun CardScreen(
         GenerateCodeDialog(
             onDismiss = { editingCode = null },
             showNameAndColor = false,
-            initialColor = 0,
             initialContent = code.content,
             initialFormat = BarcodeFormat.fromName(code.format) ?: BarcodeFormat.QR_CODE,
             title = stringResource(R.string.code_edit),
@@ -856,7 +855,6 @@ fun CardScreen(
         GenerateCodeDialog(
             onDismiss = { showGenerate = false },
             showNameAndColor = false,
-            initialColor = 0,
             onCreate = { _, content, format, _ ->
                 showGenerate = false
                 container.applicationScope.launch { container.wallet.addCode(cardId, content, format.name) }
@@ -864,21 +862,21 @@ fun CardScreen(
         )
     }
     if (showCardColor && card != null) {
-        // The choice is applied only by OK; Cancel keeps the stored color.
-        var pickedColor by remember(card.id) { mutableStateOf(card.color) }
+        // The choice is applied only by OK; Cancel keeps the stored appearance.
+        var pickedAppearance by remember(card.id) { mutableStateOf(card.appearance) }
         AppDialog(
             onDismiss = { showCardColor = false },
-            title = stringResource(R.string.card_color_title),
+            title = stringResource(R.string.card_appearance_title),
             confirm =
                 DialogButton(
                     text = stringResource(R.string.ok),
                     onClick = {
                         val target = card
-                        if (pickedColor != target.color) {
+                        if (pickedAppearance != target.appearance) {
                             container.applicationScope.launch {
-                                container.wallet.setCardColor(
+                                container.wallet.setCardAppearance(
                                     target.id,
-                                    pickedColor,
+                                    pickedAppearance,
                                 )
                             }
                         }
@@ -886,12 +884,14 @@ fun CardScreen(
                 ),
             dismiss = DialogButton(text = stringResource(R.string.cancel)),
         ) {
-            ColorSwatchPicker(
-                selected = pickedColor,
-                onSelect = { pickedColor = it },
-                customTitle = stringResource(R.string.card_color_title),
+            CardAppearancePicker(
+                appearance = pickedAppearance,
+                onChange = { pickedAppearance = it },
+                previewName = card.name,
+                customColorTitle = stringResource(R.string.card_color_title),
                 confirmText = stringResource(R.string.ok),
                 cancelText = stringResource(R.string.cancel),
+                showLargePreview = true,
             )
         }
     }
@@ -1156,7 +1156,7 @@ private fun PhotosSection(
                 onClick = onShowCardColor,
                 modifier = Modifier.width(photoTileWidth),
             ) {
-                GeneratedPreview(card.name, card.color)
+                GeneratedPreview(card.name, card.appearance)
             }
         }
     }

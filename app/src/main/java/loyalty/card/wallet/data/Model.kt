@@ -13,6 +13,25 @@ const val CARD_CORNER_RATIO = 16f / 360f
 
 const val DEFAULT_CARD_COLOR = 0xFF37474FL
 
+const val DEFAULT_CARD_EFFECT_STRENGTH = 50
+
+@Serializable
+enum class CardStyle {
+    SOLID,
+    GRADIENT,
+    GLOW,
+    PILL,
+    RINGS,
+    STRIPE,
+}
+
+data class CardAppearance(
+    val color: Long = DEFAULT_CARD_COLOR,
+    val style: CardStyle = CardStyle.GRADIENT,
+    val accentColor: Long? = null,
+    val effectStrength: Int = DEFAULT_CARD_EFFECT_STRENGTH,
+)
+
 @Serializable
 enum class BackgroundType {
     AUTO,
@@ -55,12 +74,20 @@ data class Card(
     val name: String = "",
     /** Preview color when the card has no photo. ARGB. */
     val color: Long = DEFAULT_CARD_COLOR,
+    val style: CardStyle = CardStyle.GRADIENT,
+    /** Optional secondary color for card effects; null derives one automatically. */
+    val accentColor: Long? = null,
+    /** Effect intensity in 10..100 for non-solid styles. */
+    val effectStrength: Int = DEFAULT_CARD_EFFECT_STRENGTH,
     val isFolder: Boolean = false,
     /** Parent folder id; null for root items and for folders themselves. */
     val folderId: Long? = null,
     val sortIndex: Int = 0,
     val createdAt: Long = 0L,
-)
+) {
+    val appearance: CardAppearance
+        get() = CardAppearance(color, style, accentColor, effectStrength.coerceIn(10, 100))
+}
 
 @Serializable
 data class Code(

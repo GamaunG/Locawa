@@ -68,8 +68,9 @@ fun ColorSwatchPicker(
     confirmText: String,
     cancelText: String,
     onDeselect: (() -> Unit)? = null,
+    hasSelection: Boolean = true,
 ) {
-    val isCustom = selected !in PRESET_COLORS
+    val isCustom = hasSelection && selected !in PRESET_COLORS
     var showPicker by remember { mutableStateOf(false) }
 
     LazyRow(
@@ -77,7 +78,7 @@ fun ColorSwatchPicker(
         contentPadding = PaddingValues(vertical = 4.dp),
     ) {
         items(PRESET_COLORS) { color ->
-            val isSelected = selected == color
+            val isSelected = hasSelection && selected == color
             Swatch(
                 color = Color(color),
                 selected = isSelected,

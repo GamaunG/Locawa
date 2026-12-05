@@ -1,9 +1,11 @@
 package loyalty.card.wallet.ui.home
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -29,9 +31,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -47,6 +54,8 @@ import coil3.compose.AsyncImage
 import loyalty.card.wallet.data.CARD_CORNER_RATIO
 import loyalty.card.wallet.data.CARD_RATIO
 import loyalty.card.wallet.data.Card
+import loyalty.card.wallet.data.CardAppearance
+import loyalty.card.wallet.data.CardStyle
 import loyalty.card.wallet.data.Photo
 import loyalty.card.wallet.data.PhotoFiles
 import loyalty.card.wallet.ui.icons.check
@@ -85,14 +94,16 @@ fun CardTile(
     showName: Boolean = true,
     selectionMode: Boolean = false,
     selected: Boolean = false,
+    indeterminate: Boolean = false,
+    onSelectionClick: (() -> Unit)? = null,
 ) {
     Surface(
         shape = CardShape,
         color = Color(card.color),
-        tonalElevation = if (highlighted || selected) 6.dp else 1.dp,
-        shadowElevation = if (highlighted || selected) 8.dp else 2.dp,
+        tonalElevation = if (highlighted || selected || indeterminate) 6.dp else 1.dp,
+        shadowElevation = if (highlighted || selected || indeterminate) 8.dp else 2.dp,
         border =
-            if (highlighted || selected) {
+            if (highlighted || selected || indeterminate) {
                 BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
             } else {
                 null
@@ -112,10 +123,10 @@ fun CardTile(
                 cover != null -> CoverImage(cover, photoFiles)
                 // Photo-less cards always carry the name: it is the only identity
                 // of the generated background, so the names toggle does not apply to them.
-                else -> GeneratedPreview(card.name, card.color)
+                else -> GeneratedPreview(card.name, card.appearance)
             }
             // Folder names and counts are always shown regardless of the showCardNames setting.
-            if (card.isFolder || (showName && cover != null)) {
+            if (card.isFolder || (showName && cover != null && card.name.isNotBlank())) {
                 val horizPad = (12f * scale).dp
                 val vertPad = (10f * scale).dp
                 val pillHorizPad = (9f * scale).dp
@@ -224,11 +235,31 @@ fun CardTile(
             }
             if (selectionMode) {
                 val badgeScale = scale.coerceIn(0.65f, 1.15f)
-                SelectionBadge(
-                    selected = selected,
-                    size = (24f * badgeScale).dp,
-                    modifier = Modifier.align(Alignment.TopStart).padding((8f * scale.coerceAtLeast(0.5f)).dp),
-                )
+                val badgePad = (8f * scale.coerceAtLeast(0.5f)).dp
+                Box(
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopStart)
+                            .size(44.dp)
+                            .then(
+                                if (onSelectionClick != null) {
+                                    Modifier.clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = onSelectionClick,
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                ) {
+                    SelectionBadge(
+                        selected = selected,
+                        indeterminate = indeterminate,
+                        size = (24f * badgeScale).dp,
+                        modifier = Modifier.align(Alignment.TopStart).padding(badgePad),
+                    )
+                }
             }
             if (dimmed) {
                 Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)))
@@ -240,10 +271,11 @@ fun CardTile(
 @Composable
 private fun SelectionBadge(
     selected: Boolean,
+    indeterminate: Boolean,
     size: Dp,
     modifier: Modifier = Modifier,
 ) {
-    if (selected) {
+    if (selected || indeterminate) {
         Surface(
             shape = CircleShape,
             color = MaterialTheme.colorScheme.primary,
@@ -252,12 +284,22 @@ private fun SelectionBadge(
             modifier = modifier.size(size),
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = check,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(size * 0.67f),
-                )
+                if (selected) {
+                    Icon(
+                        imageVector = check,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(size * 0.67f),
+                    )
+                } else {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(width = size * 0.48f, height = (size * 0.11f).coerceAtLeast(2.dp))
+                                .clip(RoundedCornerShape(100.dp))
+                                .background(MaterialTheme.colorScheme.onPrimary),
+                    )
+                }
             }
         }
     } else {
@@ -322,7 +364,7 @@ private fun FolderCollage(
                             entry != null -> {
                                 GeneratedPreview(
                                     name = entry.card.name,
-                                    color = entry.card.color,
+                                    appearance = entry.card.appearance,
                                 )
                             }
                             else -> {
@@ -336,36 +378,158 @@ private fun FolderCollage(
     }
 }
 
-/** Preview for cards without a photo: brand color, soft highlight and the name. */
+/** Preview for cards without a photo: brand color, configurable effect and the name. */
 @Composable
 fun GeneratedPreview(
     name: String,
-    color: Long,
+    appearance: CardAppearance,
     modifier: Modifier = Modifier,
 ) {
-    BoxWithConstraints(modifier = modifier.fillMaxSize().background(Color(color))) {
+    val base = Color(appearance.color)
+    val baseLum = base.luminance()
+    val strength = appearance.effectStrength.coerceIn(10, 100) / 100f
+    val customAccent = appearance.accentColor?.let(::Color)
+    val autoGradientEnd = remember(appearance.color) { autoAccentColor(appearance.color) }
+    val overlayColor = customAccent ?: if (baseLum > 0.6f) Color(0xFF1C1B1F) else Color.White
+
+    val gradientEnd =
+        if (appearance.style == CardStyle.GRADIENT) {
+            lerp(base, customAccent ?: autoGradientEnd, 0.30f + 0.70f * strength)
+        } else {
+            base
+        }
+    val glowAlpha = if (customAccent != null) 0.20f + 0.55f * strength else 0.10f + 0.28f * strength
+    val pillAlpha = if (customAccent != null) 0.25f + 0.65f * strength else 0.12f + 0.24f * strength
+    val pillBg = overlayColor.copy(alpha = pillAlpha)
+
+    val textColor =
+        when (appearance.style) {
+            CardStyle.PILL -> {
+                if (name.isNotEmpty()) {
+                    if (pillBg.compositeOver(base).luminance() > 0.55f) Color(0xFF1C1B1F) else Color.White
+                } else {
+                    if (baseLum > 0.55f) Color(0xFF1C1B1F) else Color.White
+                }
+            }
+            CardStyle.GRADIENT -> {
+                val avgLum = (baseLum + gradientEnd.luminance()) * 0.5f
+                if (avgLum > 0.55f) Color(0xFF1C1B1F) else Color.White
+            }
+            CardStyle.GLOW -> {
+                val centerLum = overlayColor.copy(alpha = glowAlpha).compositeOver(base).luminance()
+                if (centerLum > 0.55f) Color(0xFF1C1B1F) else Color.White
+            }
+            else -> {
+                if (baseLum > 0.55f) Color(0xFF1C1B1F) else Color.White
+            }
+        }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize().background(base)) {
         val scale = sqrt((maxWidth.value / 360f).coerceAtLeast(0.05f))
-        Box(
-            modifier =
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .size(maxWidth * 0.45f)
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.18f), Color.Transparent),
-                        ),
-                    ),
-        )
-        if (name.isNotEmpty()) {
+
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            when (appearance.style) {
+                CardStyle.SOLID, CardStyle.PILL -> {}
+                CardStyle.GRADIENT -> {
+                    drawRect(
+                        brush =
+                            Brush.linearGradient(
+                                colors = listOf(base, gradientEnd),
+                                start = Offset.Zero,
+                                end = Offset(w, h),
+                            ),
+                    )
+                }
+                CardStyle.GLOW -> {
+                    drawRect(
+                        brush =
+                            Brush.radialGradient(
+                                colors = listOf(overlayColor.copy(alpha = glowAlpha), Color.Transparent),
+                                center = Offset(w * 0.5f, h * 0.5f),
+                                radius = maxOf(w, h) * (0.40f + 0.25f * strength),
+                            ),
+                    )
+                }
+                CardStyle.RINGS -> {
+                    val a = if (customAccent != null) 0.12f + 0.28f * strength else 0.06f + 0.16f * strength
+                    val c = Offset(w * 0.88f, h * 0.22f)
+                    drawCircle(color = overlayColor.copy(alpha = a), radius = w * 0.40f, center = c)
+                    drawCircle(color = overlayColor.copy(alpha = (a * 1.15f).coerceAtMost(1f)), radius = w * 0.23f, center = c)
+                    drawCircle(
+                        color = overlayColor.copy(alpha = a * 0.75f),
+                        radius = w * 0.20f,
+                        center = Offset(w * 0.14f, h * 0.86f),
+                    )
+                }
+                CardStyle.STRIPE -> {
+                    val a = if (customAccent != null) 0.14f + 0.34f * strength else 0.07f + 0.18f * strength
+                    val mainStripe =
+                        Path().apply {
+                            moveTo(w * 0.52f, 0f)
+                            lineTo(w * 0.80f, 0f)
+                            lineTo(w * 0.44f, h)
+                            lineTo(w * 0.16f, h)
+                            close()
+                        }
+                    val thinStripe =
+                        Path().apply {
+                            moveTo(w * 0.84f, 0f)
+                            lineTo(w * 0.90f, 0f)
+                            lineTo(w * 0.54f, h)
+                            lineTo(w * 0.48f, h)
+                            close()
+                        }
+                    drawPath(mainStripe, color = overlayColor.copy(alpha = a))
+                    drawPath(thinStripe, color = overlayColor.copy(alpha = a * 0.65f))
+                }
+            }
+        }
+
+        val textStyle =
+            MaterialTheme.typography.titleLarge.copy(
+                fontWeight = FontWeight.Bold,
+                fontSize = (23f * scale).sp,
+                lineHeight = (28f * scale).sp,
+            )
+
+        if (appearance.style == CardStyle.PILL) {
+            if (name.isNotEmpty()) {
+                Box(
+                    modifier =
+                        Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = (12f * scale).dp)
+                            .clip(RoundedCornerShape(100.dp))
+                            .background(pillBg)
+                            .padding(horizontal = (18f * scale).dp, vertical = (7f * scale).dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = name,
+                        style = textStyle,
+                        color = textColor,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
+                Box(
+                    modifier =
+                        Modifier
+                            .align(Alignment.Center)
+                            .size(width = maxWidth * 0.44f, height = maxHeight * 0.22f)
+                            .clip(RoundedCornerShape(100.dp))
+                            .background(pillBg),
+                )
+            }
+        } else if (name.isNotEmpty()) {
             Text(
                 text = name,
-                style =
-                    MaterialTheme.typography.titleLarge.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = (23f * scale).sp,
-                        lineHeight = (28f * scale).sp,
-                    ),
-                color = Color.White,
+                style = textStyle,
+                color = textColor,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -373,6 +537,22 @@ fun GeneratedPreview(
             )
         }
     }
+}
+
+private fun autoAccentColor(baseColor: Long): Color {
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(baseColor.toInt(), hsv)
+    if (hsv[2] < 0.14f) {
+        // Near-black colors cannot be lightened by scaling value; shift toward cool slate.
+        return Color(0xFF3A414E)
+    }
+    if (hsv[2] > 0.85f && hsv[1] < 0.25f) {
+        return Color(0xFFD0D5DD)
+    }
+    hsv[0] = (hsv[0] + 28f) % 360f
+    hsv[1] = (hsv[1] * 0.88f).coerceIn(0.15f, 1f)
+    hsv[2] = if (hsv[2] > 0.65f) (hsv[2] * 0.78f) else (hsv[2] + 0.20f).coerceAtMost(1f)
+    return Color(android.graphics.Color.HSVToColor(hsv))
 }
 
 /** Smaller tile used for code thumbnails and photo rows. */
