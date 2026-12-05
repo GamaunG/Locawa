@@ -3,10 +3,22 @@ package loyalty.card.wallet.ui
 import android.app.Activity
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContentScope
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.animateDp
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavType
@@ -118,31 +130,44 @@ fun LocawaApp(
         container.pendingShortcutCard.value = null
     }
 
-    NavHost(navController = navController, startDestination = startRoute) {
+    NavHost(
+        navController = navController,
+        startDestination = startRoute,
+        enterTransition = { fadeIn(animationSpec = tween(300)) },
+        exitTransition = { fadeOut(animationSpec = tween(300)) },
+        popEnterTransition = { fadeIn(animationSpec = tween(300)) },
+        popExitTransition = { fadeOut(animationSpec = tween(300)) },
+        predictivePopEnterTransition = { _ -> fadeIn(animationSpec = tween(300)) },
+        predictivePopExitTransition = { _ -> fadeOut(animationSpec = tween(300)) },
+    ) {
         composable(Routes.HOME) { entry ->
-            HomeScreen(
-                container = container,
-                folderId = null,
-                onOpenCard = { entry.safeNavigate(Routes.card(it)) },
-                onOpenFolder = { entry.safeNavigate(Routes.folder(it)) },
-                onOpenSettings = { entry.safeNavigate(Routes.SETTINGS) },
-                onPhotoReady = { file -> entry.safeOpenEditor(file, Routes.CARD_NEW) },
-            )
+            ScreenContainer {
+                HomeScreen(
+                    container = container,
+                    folderId = null,
+                    onOpenCard = { entry.safeNavigate(Routes.card(it)) },
+                    onOpenFolder = { entry.safeNavigate(Routes.folder(it)) },
+                    onOpenSettings = { entry.safeNavigate(Routes.SETTINGS) },
+                    onPhotoReady = { file -> entry.safeOpenEditor(file, Routes.CARD_NEW) },
+                )
+            }
         }
         composable(
             route = "folder/{id}",
             arguments = listOf(navArgument("id") { type = NavType.LongType }),
         ) { entry ->
             val id = entry.arguments?.getLong("id") ?: -1L
-            HomeScreen(
-                container = container,
-                folderId = id,
-                onOpenCard = { entry.safeNavigate(Routes.card(it)) },
-                onOpenFolder = { entry.safeNavigate(Routes.folder(it)) },
-                onOpenSettings = { entry.safeNavigate(Routes.SETTINGS) },
-                onPhotoReady = { file -> entry.safeOpenEditor(file, Routes.CARD_NEW, id) },
-                onBack = { entry.safePopBack() },
-            )
+            ScreenContainer {
+                HomeScreen(
+                    container = container,
+                    folderId = id,
+                    onOpenCard = { entry.safeNavigate(Routes.card(it)) },
+                    onOpenFolder = { entry.safeNavigate(Routes.folder(it)) },
+                    onOpenSettings = { entry.safeNavigate(Routes.SETTINGS) },
+                    onPhotoReady = { file -> entry.safeOpenEditor(file, Routes.CARD_NEW, id) },
+                    onBack = { entry.safePopBack() },
+                )
+            }
         }
         composable(
             route = "card/{id}",
@@ -152,19 +177,21 @@ fun LocawaApp(
             BackHandler(enabled = currentEntry == entry && navController.previousBackStackEntry == null) {
                 entry.safeBackOrExit()
             }
-            CardScreen(
-                container = container,
-                cardId = id,
-                onBack = { entry.safeBackOrExit() },
-                onShow = { index -> entry.safeNavigate(Routes.show(id, index)) },
-                onEditPhoto = { photoId ->
-                    if (navController.currentBackStackEntry == entry) {
-                        container.pendingEditorSource = EditorSource.EditPhoto(photoId)
-                        navController.navigate(Routes.editor(id))
-                    }
-                },
-                onPhotoReady = { file -> entry.safeOpenEditor(file, id) },
-            )
+            ScreenContainer {
+                CardScreen(
+                    container = container,
+                    cardId = id,
+                    onBack = { entry.safeBackOrExit() },
+                    onShow = { index -> entry.safeNavigate(Routes.show(id, index)) },
+                    onEditPhoto = { photoId ->
+                        if (navController.currentBackStackEntry == entry) {
+                            container.pendingEditorSource = EditorSource.EditPhoto(photoId)
+                            navController.navigate(Routes.editor(id))
+                        }
+                    },
+                    onPhotoReady = { file -> entry.safeOpenEditor(file, id) },
+                )
+            }
         }
         composable(
             route = "show/{cardId}?index={index}",
@@ -177,12 +204,14 @@ fun LocawaApp(
                     },
                 ),
         ) { entry ->
-            ShowScreen(
-                container = container,
-                cardId = entry.arguments?.getLong("cardId") ?: -1L,
-                initialIndex = entry.arguments?.getInt("index") ?: 0,
-                onBack = { entry.safeBackOrExit() },
-            )
+            ScreenContainer {
+                ShowScreen(
+                    container = container,
+                    cardId = entry.arguments?.getLong("cardId") ?: -1L,
+                    initialIndex = entry.arguments?.getInt("index") ?: 0,
+                    onBack = { entry.safeBackOrExit() },
+                )
+            }
         }
         composable(
             route = Routes.EDITOR_ROUTE,
@@ -198,25 +227,54 @@ fun LocawaApp(
                     },
                 ),
         ) { entry ->
-            PhotoEditorScreen(
-                container = container,
-                cardId = entry.arguments?.getLong("cardId") ?: Routes.CARD_NEW,
-                folderId = entry.arguments?.getLong("folderId")?.takeIf { it >= 0 },
-                onDone = { entry.safeBackOrExit() },
-            )
+            ScreenContainer {
+                PhotoEditorScreen(
+                    container = container,
+                    cardId = entry.arguments?.getLong("cardId") ?: Routes.CARD_NEW,
+                    folderId = entry.arguments?.getLong("folderId")?.takeIf { it >= 0 },
+                    onDone = { entry.safeBackOrExit() },
+                )
+            }
         }
         composable(Routes.SETTINGS) { entry ->
-            SettingsScreen(
-                container = container,
-                onBack = { entry.safePopBack() },
-                onOpenAbout = { entry.safeNavigate(Routes.ABOUT) },
-            )
+            ScreenContainer {
+                SettingsScreen(
+                    container = container,
+                    onBack = { entry.safePopBack() },
+                    onOpenAbout = { entry.safeNavigate(Routes.ABOUT) },
+                )
+            }
         }
         composable(Routes.ABOUT) { entry ->
-            AboutScreen(
-                container = container,
-                onBack = { entry.safePopBack() },
-            )
+            ScreenContainer {
+                AboutScreen(
+                    container = container,
+                    onBack = { entry.safePopBack() },
+                )
+            }
         }
+    }
+}
+
+/** Rounds the outgoing screen corners dynamically during predictive back and transitions. */
+@Composable
+private fun AnimatedContentScope.ScreenContainer(content: @Composable () -> Unit) {
+    val corner =
+        transition.animateDp(label = "backCorner") { state ->
+            if (state == EnterExitState.PostExit) 28.dp else 0.dp
+        }
+    Box(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val c = corner.value
+                    if (c > 0.dp) {
+                        shape = RoundedCornerShape(c)
+                        clip = true
+                    }
+                },
+    ) {
+        content()
     }
 }

@@ -100,7 +100,7 @@ class MainActivity : ComponentActivity() {
         val format = BarcodeFormat.fromName(code.format) ?: BarcodeFormat.QR_CODE
         val sizePx =
             if (target == ShortcutTarget.DETAILS) {
-                1024
+                BarcodeGenerator.CARD_SIZE_PX
             } else {
                 (resources.configuration.screenWidthDp * resources.displayMetrics.density).toInt().coerceIn(600, 1600)
             }

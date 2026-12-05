@@ -61,6 +61,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
@@ -1350,7 +1351,7 @@ private fun CodePagerCard(
                                         .background(Color.White),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                CodeBitmap(code.content, format)
+                                CodeBitmap(code.content, format, eager = page == currentIndex)
                             }
                             Spacer(Modifier.height(10.dp))
                             Box(
@@ -1398,19 +1399,34 @@ private fun CodePagerCard(
 private fun CodeBitmap(
     content: String,
     format: BarcodeFormat,
+    eager: Boolean,
 ) {
     val bitmapState =
         remember(content, format) {
-            mutableStateOf(BarcodeGenerator.cached(content, format, 1024))
+            val cached = BarcodeGenerator.cached(content, format, BarcodeGenerator.CARD_SIZE_PX)
+            val initial =
+                cached
+                    ?: if (eager) {
+                        runCatching { BarcodeGenerator.render(content, format, BarcodeGenerator.CARD_SIZE_PX) }.getOrNull()
+                    } else {
+                        null
+                    }
+            mutableStateOf(initial)
         }
     LaunchedEffect(bitmapState) {
         if (bitmapState.value == null) {
-            bitmapState.value = runCatching { BarcodeGenerator.renderAsync(content, format, 1024) }.getOrNull()
+            bitmapState.value = runCatching { BarcodeGenerator.renderAsync(content, format, BarcodeGenerator.CARD_SIZE_PX) }.getOrNull()
         }
     }
     Box(modifier = Modifier.fillMaxSize().padding(10.dp), contentAlignment = Alignment.Center) {
         bitmapState.value?.let {
-            Image(bitmap = it, contentDescription = content, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+            Image(
+                bitmap = it,
+                contentDescription = content,
+                contentScale = ContentScale.Fit,
+                filterQuality = FilterQuality.None,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }
