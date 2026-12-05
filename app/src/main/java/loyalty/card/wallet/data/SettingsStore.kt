@@ -21,10 +21,11 @@ import loyalty.card.wallet.ui.theme.ThemeMode
 const val DEFAULT_SEED_COLOR = 0xFFE04A4FL
 const val DEFAULT_PALETTE_STYLE = "TonalSpot"
 const val DEFAULT_SPEC_VERSION = "SPEC_2025"
+const val DEFAULT_GRID_COLUMNS_PORTRAIT = 2
+const val DEFAULT_GRID_COLUMNS_LANDSCAPE = 3
 
 @Serializable
 enum class DisplayMode {
-    LIST,
     GRID,
     STACK,
 }
@@ -49,8 +50,9 @@ data class AppSettings(
     /** 0..100, applied to the code presentation window only. */
     val brightnessLevel: Int = 100,
     val shortcutTarget: ShortcutTarget = ShortcutTarget.SHOW,
-    val gridColumns: Int = 2,
-    val displayMode: DisplayMode = DisplayMode.LIST,
+    val gridColumnsPortrait: Int = DEFAULT_GRID_COLUMNS_PORTRAIT,
+    val gridColumnsLandscape: Int = DEFAULT_GRID_COLUMNS_LANDSCAPE,
+    val displayMode: DisplayMode = DisplayMode.GRID,
     /** Show card names on the main screen. */
     val showCardNames: Boolean = false,
 )
@@ -66,8 +68,9 @@ data class SettingsJson(
     val brightnessEnabled: Boolean = true,
     val brightnessLevel: Int = 100,
     val shortcutTarget: ShortcutTarget = ShortcutTarget.SHOW,
-    val gridColumns: Int = 2,
-    val displayMode: DisplayMode = DisplayMode.LIST,
+    val gridColumnsPortrait: Int = DEFAULT_GRID_COLUMNS_PORTRAIT,
+    val gridColumnsLandscape: Int = DEFAULT_GRID_COLUMNS_LANDSCAPE,
+    val displayMode: DisplayMode = DisplayMode.GRID,
     val showCardNames: Boolean = false,
 )
 
@@ -91,7 +94,8 @@ class SettingsStore(
             val brightnessEnabled = booleanPreferencesKey("brightnessEnabled")
             val brightnessLevel = intPreferencesKey("brightnessLevel")
             val shortcutTarget = stringPreferencesKey("shortcutTarget")
-            val gridColumns = intPreferencesKey("gridColumns")
+            val gridColumnsPortrait = intPreferencesKey("gridColumnsPortrait")
+            val gridColumnsLandscape = intPreferencesKey("gridColumnsLandscape")
             val displayMode = stringPreferencesKey("displayMode")
             val showCardNames = booleanPreferencesKey("showCardNames")
         }
@@ -107,7 +111,12 @@ class SettingsStore(
             brightnessEnabled = this[keys.brightnessEnabled] ?: d.brightnessEnabled,
             brightnessLevel = (this[keys.brightnessLevel] ?: d.brightnessLevel).coerceIn(0, 100),
             shortcutTarget = enumOr(this[keys.shortcutTarget], d.shortcutTarget),
-            gridColumns = (this[keys.gridColumns] ?: d.gridColumns).coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS),
+            gridColumnsPortrait =
+                (this[keys.gridColumnsPortrait] ?: d.gridColumnsPortrait)
+                    .coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS_PORTRAIT),
+            gridColumnsLandscape =
+                (this[keys.gridColumnsLandscape] ?: d.gridColumnsLandscape)
+                    .coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS_LANDSCAPE),
             displayMode = enumOr(this[keys.displayMode], d.displayMode),
             showCardNames = this[keys.showCardNames] ?: d.showCardNames,
         )
@@ -138,7 +147,18 @@ class SettingsStore(
 
     suspend fun setShortcutTarget(v: ShortcutTarget) = context.prefs.edit { it[keys.shortcutTarget] = v.name }
 
-    suspend fun setGridColumns(v: Int) = context.prefs.edit { it[keys.gridColumns] = v.coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS) }
+    suspend fun setGridColumns(
+        landscape: Boolean,
+        v: Int,
+    ) {
+        context.prefs.edit {
+            if (landscape) {
+                it[keys.gridColumnsLandscape] = v.coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS_LANDSCAPE)
+            } else {
+                it[keys.gridColumnsPortrait] = v.coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS_PORTRAIT)
+            }
+        }
+    }
 
     suspend fun setDisplayMode(v: DisplayMode) = context.prefs.edit { it[keys.displayMode] = v.name }
 
@@ -157,7 +177,8 @@ class SettingsStore(
                     s.brightnessEnabled,
                     s.brightnessLevel,
                     s.shortcutTarget,
-                    s.gridColumns,
+                    s.gridColumnsPortrait,
+                    s.gridColumnsLandscape,
                     s.displayMode,
                     s.showCardNames,
                 ),
@@ -176,14 +197,16 @@ class SettingsStore(
             it[keys.brightnessEnabled] = s.brightnessEnabled
             it[keys.brightnessLevel] = s.brightnessLevel.coerceIn(0, 100)
             it[keys.shortcutTarget] = s.shortcutTarget.name
-            it[keys.gridColumns] = s.gridColumns.coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS)
+            it[keys.gridColumnsPortrait] = s.gridColumnsPortrait.coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS_PORTRAIT)
+            it[keys.gridColumnsLandscape] = s.gridColumnsLandscape.coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS_LANDSCAPE)
             it[keys.displayMode] = s.displayMode.name
             it[keys.showCardNames] = s.showCardNames
         }
     }
 
     companion object {
-        const val MIN_GRID_COLUMNS = 2
-        const val MAX_GRID_COLUMNS = 4
+        const val MIN_GRID_COLUMNS = 1
+        const val MAX_GRID_COLUMNS_PORTRAIT = 4
+        const val MAX_GRID_COLUMNS_LANDSCAPE = 6
     }
 }

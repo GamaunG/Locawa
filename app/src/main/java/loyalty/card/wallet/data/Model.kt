@@ -8,6 +8,9 @@ const val SCHEMA_VERSION = 1
 /** ISO/IEC 7810 ID-1 (credit card) width / height. */
 const val CARD_RATIO = 85.6f / 53.98f
 
+/** Corner radius / width ratio (~16dp on a 360dp card, scaling down proportionally). */
+const val CARD_CORNER_RATIO = 16f / 360f
+
 const val DEFAULT_CARD_COLOR = 0xFF37474FL
 
 @Serializable

@@ -35,8 +35,6 @@ import kotlinx.coroutines.withContext
 import loyalty.card.wallet.AppContainer
 import loyalty.card.wallet.R
 import loyalty.card.wallet.data.Backup
-import loyalty.card.wallet.data.SettingsStore.Companion.MAX_GRID_COLUMNS
-import loyalty.card.wallet.data.SettingsStore.Companion.MIN_GRID_COLUMNS
 import loyalty.card.wallet.data.ShortcutTarget
 import loyalty.card.wallet.data.WalletData
 import loyalty.card.wallet.ui.components.AppButtonGroup
@@ -207,15 +205,6 @@ fun SettingsScreen(
                     checked = s.showCardNames,
                     onCheckedChange = { on -> scope.launch { container.settings.setShowCardNames(on) } },
                 )
-                SettingDivider()
-                SettingInlineRow(title = stringResource(R.string.settings_grid_columns)) {
-                    AppButtonGroup(
-                        options = (MIN_GRID_COLUMNS..MAX_GRID_COLUMNS).map { it.toString() },
-                        selected = (s.gridColumns - MIN_GRID_COLUMNS).coerceIn(0, MAX_GRID_COLUMNS - MIN_GRID_COLUMNS),
-                        onSelect = { i -> scope.launch { container.settings.setGridColumns(MIN_GRID_COLUMNS + i) } },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
             }
 
             SectionHeader(title = stringResource(R.string.settings_presentation), icon = brightness_6)

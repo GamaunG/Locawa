@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,35 +18,56 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import loyalty.card.wallet.data.CARD_CORNER_RATIO
 import loyalty.card.wallet.data.CARD_RATIO
 import loyalty.card.wallet.data.Card
 import loyalty.card.wallet.data.Photo
 import loyalty.card.wallet.data.PhotoFiles
 import loyalty.card.wallet.ui.icons.check
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /** One entry in a folder's 2x2 collage preview; [cover] is null for photo-less cards. */
 data class FolderCardPreview(
     val card: Card,
     val cover: Photo?,
 )
+
+val CardShape =
+    RoundedCornerShape(
+        object : CornerSize {
+            override fun toPx(
+                shapeSize: Size,
+                density: Density,
+            ): Float = shapeSize.width * CARD_CORNER_RATIO
+        },
+    )
 
 /** Card-shaped tile: cover photo, generated preview or a folder collage, with a name overlay. */
 @Composable
@@ -55,8 +77,8 @@ fun CardTile(
     folderCards: List<FolderCardPreview>,
     photoFiles: PhotoFiles,
     modifier: Modifier = Modifier,
-    corner: Dp = 16.dp,
     countText: String? = null,
+    compactCountText: String? = null,
     onClick: (() -> Unit)? = null,
     highlighted: Boolean = false,
     dimmed: Boolean = false,
@@ -64,9 +86,8 @@ fun CardTile(
     selectionMode: Boolean = false,
     selected: Boolean = false,
 ) {
-    val shape = RoundedCornerShape(corner)
     Surface(
-        shape = shape,
+        shape = CardShape,
         color = Color(card.color),
         tonalElevation = if (highlighted || selected) 6.dp else 1.dp,
         shadowElevation = if (highlighted || selected) 8.dp else 2.dp,
@@ -79,10 +100,13 @@ fun CardTile(
         modifier =
             modifier
                 .aspectRatio(CARD_RATIO)
-                .clip(shape)
+                .clip(CardShape)
                 .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val scale = sqrt((maxWidth.value / 360f).coerceAtLeast(0.05f))
+            val density = LocalDensity.current
+
             when {
                 card.isFolder -> FolderCollage(folderCards, photoFiles, card.color)
                 cover != null -> CoverImage(cover, photoFiles)
@@ -92,6 +116,70 @@ fun CardTile(
             }
             // Folder names and counts are always shown regardless of the showCardNames setting.
             if (card.isFolder || (showName && cover != null)) {
+                val horizPad = (12f * scale).dp
+                val vertPad = (10f * scale).dp
+                val pillHorizPad = (9f * scale).dp
+                val pillVertPad = (3.5f * scale).dp
+                val gap = (8f * scale).dp
+                val nameStyle =
+                    MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = (18f * scale).sp,
+                        lineHeight = (22f * scale).sp,
+                    )
+                val pillStyle =
+                    MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = (13.5f * scale).sp,
+                        lineHeight = (16f * scale).sp,
+                    )
+                val shownCount =
+                    if (countText == null) {
+                        null
+                    } else {
+                        val compact = compactCountText ?: countText
+                        if (compact == countText) {
+                            countText
+                        } else {
+                            val textMeasurer = rememberTextMeasurer()
+                            val horizPadPx = with(density) { horizPad.toPx() }
+                            val pillHorizPadPx = with(density) { pillHorizPad.toPx() }
+                            val gapPx = with(density) { gap.toPx() }
+                            val rowWidthPx = (constraints.maxWidth - horizPadPx * 2f).roundToInt().coerceAtLeast(0)
+                            val useCompact =
+                                remember(card.name, countText, compact, nameStyle, pillStyle, rowWidthPx, pillHorizPadPx, gapPx) {
+                                    val fullPill =
+                                        textMeasurer.measure(
+                                            text = countText,
+                                            style = pillStyle,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    val fullPillBoxW = (fullPill.size.width + pillHorizPadPx * 2f).roundToInt()
+                                    if (fullPill.hasVisualOverflow || fullPillBoxW > rowWidthPx) {
+                                        true
+                                    } else if (card.name.isBlank()) {
+                                        false
+                                    } else {
+                                        val availNameW = (rowWidthPx - fullPillBoxW - gapPx.roundToInt()).coerceAtLeast(0)
+                                        if (availNameW == 0) {
+                                            true
+                                        } else {
+                                            textMeasurer
+                                                .measure(
+                                                    text = card.name,
+                                                    style = nameStyle,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    constraints = Constraints(maxWidth = availNameW),
+                                                ).hasVisualOverflow
+                                        }
+                                    }
+                                }
+                            if (useCompact) compact else countText
+                        }
+                    }
+
                 Box(
                     modifier =
                         Modifier
@@ -108,36 +196,38 @@ fun CardTile(
                         Modifier
                             .align(Alignment.BottomStart)
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(horizontal = horizPad, vertical = vertPad),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = card.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        style = nameStyle,
                         color = Color.White,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    if (countText != null) {
-                        Spacer(Modifier.width(8.dp))
+                    if (shownCount != null) {
+                        Spacer(Modifier.width(gap))
                         Surface(shape = RoundedCornerShape(100.dp), color = Color.White.copy(alpha = 0.25f)) {
                             Text(
-                                text = countText,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
+                                text = shownCount,
+                                style = pillStyle,
                                 color = Color.White,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = pillHorizPad, vertical = pillVertPad),
                             )
                         }
                     }
                 }
             }
             if (selectionMode) {
+                val badgeScale = scale.coerceIn(0.65f, 1.15f)
                 SelectionBadge(
                     selected = selected,
-                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+                    size = (24f * badgeScale).dp,
+                    modifier = Modifier.align(Alignment.TopStart).padding((8f * scale.coerceAtLeast(0.5f)).dp),
                 )
             }
             if (dimmed) {
@@ -150,6 +240,7 @@ fun CardTile(
 @Composable
 private fun SelectionBadge(
     selected: Boolean,
+    size: Dp,
     modifier: Modifier = Modifier,
 ) {
     if (selected) {
@@ -158,14 +249,14 @@ private fun SelectionBadge(
             color = MaterialTheme.colorScheme.primary,
             border = BorderStroke(1.5.dp, Color.White),
             shadowElevation = 2.dp,
-            modifier = modifier.size(24.dp),
+            modifier = modifier.size(size),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = check,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(size * 0.67f),
                 )
             }
         }
@@ -173,7 +264,7 @@ private fun SelectionBadge(
         Box(
             modifier =
                 modifier
-                    .size(24.dp)
+                    .size(size)
                     .clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.25f))
                     .border(2.dp, Color.White, CircleShape),
@@ -232,7 +323,6 @@ private fun FolderCollage(
                                 GeneratedPreview(
                                     name = entry.card.name,
                                     color = entry.card.color,
-                                    compact = true,
                                 )
                             }
                             else -> {
@@ -252,14 +342,14 @@ fun GeneratedPreview(
     name: String,
     color: Long,
     modifier: Modifier = Modifier,
-    compact: Boolean = false,
 ) {
-    Box(modifier = modifier.fillMaxSize().background(Color(color))) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize().background(Color(color))) {
+        val scale = sqrt((maxWidth.value / 360f).coerceAtLeast(0.05f))
         Box(
             modifier =
                 Modifier
                     .align(Alignment.TopEnd)
-                    .size(if (compact) 72.dp else 160.dp)
+                    .size(maxWidth * 0.45f)
                     .background(
                         Brush.radialGradient(
                             colors = listOf(Color.White.copy(alpha = 0.18f), Color.Transparent),
@@ -269,13 +359,17 @@ fun GeneratedPreview(
         if (name.isNotEmpty()) {
             Text(
                 text = name,
-                style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
+                style =
+                    MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = (23f * scale).sp,
+                        lineHeight = (28f * scale).sp,
+                    ),
                 color = Color.White,
                 textAlign = TextAlign.Center,
-                maxLines = if (compact) 1 else 2,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.align(Alignment.Center).padding(horizontal = if (compact) 6.dp else 16.dp),
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = (16f * scale).dp),
             )
         }
     }
@@ -285,14 +379,13 @@ fun GeneratedPreview(
 @Composable
 fun MiniTile(
     modifier: Modifier = Modifier,
-    corner: Dp = 10.dp,
     selected: Boolean = false,
     highlighted: Boolean = false,
     onClick: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(corner),
+        shape = CardShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = if (highlighted) 6.dp else 0.dp,
         border =
@@ -304,7 +397,7 @@ fun MiniTile(
         modifier =
             modifier
                 .aspectRatio(CARD_RATIO)
-                .clip(RoundedCornerShape(corner))
+                .clip(CardShape)
                 .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
     ) {
         Box(modifier = Modifier.fillMaxSize()) { content() }

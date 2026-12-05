@@ -138,7 +138,6 @@
     <string name="settings_display">Отображение</string>
     <string name="settings_show_card_names">Показывать названия карт</string>
     <string name="settings_show_card_names_desc">На главном экране</string>
-    <string name="settings_grid_columns">Колонки в режиме сетки</string>
     <string name="settings_presentation">Показ кода</string>
     <string name="settings_brightness">Повышать яркость экрана</string>
     <string name="settings_brightness_desc">При показе кода на весь экран</string>

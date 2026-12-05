@@ -82,6 +82,7 @@ import loyalty.card.wallet.ui.components.ColorSwatchPicker
 import loyalty.card.wallet.ui.components.DialogButton
 import loyalty.card.wallet.ui.components.SettingSliderRow
 import loyalty.card.wallet.ui.components.TooltipIconButton
+import loyalty.card.wallet.ui.home.CardShape
 import loyalty.card.wallet.ui.home.barcodeFormatName
 import loyalty.card.wallet.ui.icons.arrow_back
 import loyalty.card.wallet.ui.icons.blur_on
@@ -492,7 +493,7 @@ private fun BackgroundTabContent(
             val w = minOf(maxWidth, maxHeight * CARD_RATIO)
             val h = w / CARD_RATIO
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = CardShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 shadowElevation = 2.dp,
                 modifier = Modifier.size(w, h),
@@ -502,7 +503,7 @@ private fun BackgroundTabContent(
                         bitmap = it,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)),
+                        modifier = Modifier.fillMaxSize().clip(CardShape),
                     )
                 }
             }

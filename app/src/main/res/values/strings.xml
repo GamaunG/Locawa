@@ -134,7 +134,6 @@
     <string name="settings_display">Display</string>
     <string name="settings_show_card_names">Show card names</string>
     <string name="settings_show_card_names_desc">On the main screen</string>
-    <string name="settings_grid_columns">Columns in grid view</string>
     <string name="settings_presentation">Code presentation</string>
     <string name="settings_brightness">Increase screen brightness</string>
     <string name="settings_brightness_desc">While a code is shown full screen</string>
