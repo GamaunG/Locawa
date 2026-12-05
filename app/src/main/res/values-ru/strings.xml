@@ -79,7 +79,14 @@
     <string name="card_delete">Удалить карту</string>
     <string name="card_delete_message">Карта будет удалена вместе со всеми кодами и фото.</string>
     <string name="card_add_shortcut">Добавить на главный экран</string>
-    <string name="shortcut_created">Ярлык добавлен</string>
+    <string name="shortcut_icon_title">Иконка ярлыка</string>
+    <string name="shortcut_already_pinned_title">Ярлык уже на рабочем столе</string>
+    <string name="shortcut_already_pinned_message">Ярлык для этой карты уже существует. Хотите обновить его иконку?</string>
+    <string name="shortcut_update_action">Обновить</string>
+    <string name="shortcut_updated">Иконка ярлыка обновлена</string>
+    <string name="shortcut_icon_update_title">Обновление иконки</string>
+    <string name="shortcut_icon_confirm">Добавить</string>
+    <string name="shortcut_icon_hint">Перемещайте и масштабируйте пальцами</string>
     <string name="shortcut_failed">Не удалось добавить ярлык</string>
     <string name="card_photos">Фото</string>
     <string name="card_view">Вид карты</string>

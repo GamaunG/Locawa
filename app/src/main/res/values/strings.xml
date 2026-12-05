@@ -75,7 +75,14 @@
     <string name="card_delete">Delete card</string>
     <string name="card_delete_message">The card with all its codes and photos will be deleted.</string>
     <string name="card_add_shortcut">Add to home screen</string>
-    <string name="shortcut_created">Shortcut added</string>
+    <string name="shortcut_icon_title">Shortcut icon</string>
+    <string name="shortcut_already_pinned_title">Shortcut already on home screen</string>
+    <string name="shortcut_already_pinned_message">A shortcut for this card already exists. Do you want to update its icon?</string>
+    <string name="shortcut_update_action">Update</string>
+    <string name="shortcut_updated">Shortcut icon updated</string>
+    <string name="shortcut_icon_update_title">Update shortcut icon</string>
+    <string name="shortcut_icon_confirm">Add</string>
+    <string name="shortcut_icon_hint">Drag and pinch to adjust</string>
     <string name="shortcut_failed">Could not add a shortcut</string>
     <string name="card_photos">Photos</string>
     <string name="card_view">Card view</string>

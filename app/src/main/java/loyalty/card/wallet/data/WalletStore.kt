@@ -42,8 +42,11 @@ class WalletStore(
     init {
         scope.launch(Dispatchers.IO) {
             val loaded = load()
-            photos.sweep(loaded.photoFileNames())
             _state.value = loaded
+            mutex.withLock {
+                val current = _state.value ?: loaded
+                photos.sweep(current.photoFileNames())
+            }
         }
     }
 

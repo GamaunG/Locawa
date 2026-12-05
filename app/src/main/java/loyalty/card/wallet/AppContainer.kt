@@ -2,17 +2,19 @@ package loyalty.card.wallet
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import loyalty.card.wallet.imaging.AdaptiveIcon
+import loyalty.card.wallet.imaging.IconCrop
 import java.io.File
 
 /** Pinned home-screen shortcuts that open a card directly. */
@@ -26,6 +28,11 @@ class CardShortcuts(
             .setAction(ACTION_OPEN_CARD)
             .putExtra(EXTRA_CARD_ID, cardId)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .apply {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    identifier = "card-$cardId"
+                }
+            }
 
     /**
      * Requests a pinned shortcut whose icon is the card's cover photo, falling
@@ -38,13 +45,14 @@ class CardShortcuts(
         cardId: Long,
         label: String,
         coverFile: File? = null,
+        iconCrop: IconCrop = IconCrop(),
     ): Boolean =
         withContext(Dispatchers.IO) {
             if (!ShortcutManagerCompat.isRequestPinShortcutSupported(context)) return@withContext false
             val icon =
                 coverFile
                     ?.takeIf { it.exists() }
-                    ?.let { AdaptiveIcon.fromPhoto(it) }
+                    ?.let { AdaptiveIcon.fromPhoto(it, iconCrop) }
                     ?.let { IconCompat.createWithAdaptiveBitmap(it) }
                     ?: IconCompat.createWithResource(context, R.mipmap.ic_launcher)
             val info =
@@ -62,6 +70,37 @@ class CardShortcuts(
         const val ACTION_OPEN_CARD = "loyalty.card.wallet.OPEN_CARD"
         const val EXTRA_CARD_ID = "cardId"
     }
+
+    fun isPinned(cardId: Long): Boolean {
+        if (!ShortcutManagerCompat.isRequestPinShortcutSupported(context)) return false
+        return ShortcutManagerCompat
+            .getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_PINNED)
+            .any { it.id == "card-$cardId" }
+    }
+
+    suspend fun updatePin(
+        cardId: Long,
+        label: String,
+        coverFile: File? = null,
+        iconCrop: IconCrop = IconCrop(),
+    ): Boolean =
+        withContext(Dispatchers.IO) {
+            val icon =
+                coverFile
+                    ?.takeIf { it.exists() }
+                    ?.let { AdaptiveIcon.fromPhoto(it, iconCrop) }
+                    ?.let { IconCompat.createWithAdaptiveBitmap(it) }
+                    ?: IconCompat.createWithResource(context, R.mipmap.ic_launcher)
+            val info =
+                ShortcutInfoCompat
+                    .Builder(context, "card-$cardId")
+                    .setShortLabel(label)
+                    .setLongLabel(label)
+                    .setIcon(icon)
+                    .setIntent(intentFor(cardId))
+                    .build()
+            ShortcutManagerCompat.updateShortcuts(context, listOf(info))
+        }
 }
 
 /** Source handed to the photo editor; consumed once when the editor opens. */
@@ -88,35 +127,59 @@ class AppContainer(
         loyalty.card.wallet.data
             .SettingsStore(app)
 
-    /** Hot settings stream: collected once at process start so screens never render defaults. */
-    val settingsState: StateFlow<loyalty.card.wallet.data.AppSettings> =
-        settings.flow
-            .stateIn(
-                applicationScope,
-                SharingStarted.Eagerly,
-                loyalty.card.wallet.data
-                    .AppSettings(),
-            )
+    private val _settingsState =
+        MutableStateFlow(
+            loyalty.card.wallet.data
+                .AppSettings(),
+        )
+
+    /** Hot settings stream: populated before the splash hides so screens never render defaults. */
+    val settingsState: StateFlow<loyalty.card.wallet.data.AppSettings> = _settingsState.asStateFlow()
+
+    private val _settingsReady = MutableStateFlow(false)
+    val settingsReady: StateFlow<Boolean> = _settingsReady.asStateFlow()
+
     val shortcuts = CardShortcuts(app)
 
     /** Card id requested by a shortcut while the navigation graph was not ready. */
     val pendingShortcutCard = MutableStateFlow<Long?>(null)
     var pendingEditorSource: EditorSource? = null
 
-    val versionName: String =
-        runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "" }.getOrDefault("")
+    private val packageInfo by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        runCatching { app.packageManager.getPackageInfo(app.packageName, 0) }.getOrNull()
+    }
 
-    val versionCode: Long =
-        runCatching {
+    val versionName: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        packageInfo?.versionName ?: ""
+    }
+
+    val versionCode: Long by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        packageInfo?.let {
             androidx.core.content.pm.PackageInfoCompat
-                .getLongVersionCode(app.packageManager.getPackageInfo(app.packageName, 0))
-        }.getOrDefault(0L)
+                .getLongVersionCode(it)
+        } ?: 0L
+    }
 
     init {
-        // Sweep leftovers of interrupted exports, imports or crashes. Recent
-        // camera captures are kept so a process-death TakePicture return still
-        // finds its file.
-        applicationScope.launch(Dispatchers.IO) { cleanupStaleCache(app.cacheDir) }
+        applicationScope.launch {
+            settings.flow.collect {
+                _settingsState.value = it
+                _settingsReady.value = true
+            }
+        }
+        // Sweep leftovers of interrupted exports, imports or crashes after the
+        // wallet is loaded so startup I/O is not contended. Recent camera
+        // captures are kept so a process-death TakePicture return still finds its file.
+        applicationScope.launch(Dispatchers.IO) {
+            wallet.awaitLoaded()
+            cleanupStaleCache(app.cacheDir)
+        }
+    }
+
+    /** Suspends until the initial settings have been loaded into [settingsState]. */
+    suspend fun awaitSettings(): loyalty.card.wallet.data.AppSettings {
+        _settingsReady.first { it }
+        return _settingsState.value
     }
 
     private fun cleanupStaleCache(cacheDir: File) {

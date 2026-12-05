@@ -12,9 +12,11 @@ import androidx.compose.runtime.setValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import loyalty.card.wallet.barcode.BarcodeFormat
+import loyalty.card.wallet.barcode.BarcodeGenerator
 import loyalty.card.wallet.data.ShortcutTarget
+import loyalty.card.wallet.data.WalletData
 import loyalty.card.wallet.ui.LocawaApp
 import loyalty.card.wallet.ui.Routes
 import loyalty.card.wallet.ui.theme.LocawaTheme
@@ -26,7 +28,7 @@ class MainActivity : ComponentActivity() {
         val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val shortcutCard = consumeShortcut(intent)
+        val shortcutCard = if (savedInstanceState == null) extractShortcutCard(intent) else null
 
         // The splash stays until the wallet is read so a shortcut opens its card
         // directly, without composing the home screen first; the theme waits for
@@ -34,30 +36,29 @@ class MainActivity : ComponentActivity() {
         var startRoute by mutableStateOf(Routes.HOME)
         var ready by mutableStateOf(false)
         splash.setKeepOnScreenCondition { !ready }
-        if (savedInstanceState == null && shortcutCard != null) {
+        if (shortcutCard != null) {
             lifecycleScope.launch {
-                container.settings.flow.first()
+                val settings = container.awaitSettings()
                 val data = container.wallet.awaitLoaded()
                 startRoute =
                     if (data.card(shortcutCard) == null) {
                         Toast.makeText(this@MainActivity, R.string.card_not_found, Toast.LENGTH_SHORT).show()
                         Routes.HOME
                     } else {
-                        shortcutRoute(shortcutCard)
+                        prewarmBarcode(data, shortcutCard, settings.shortcutTarget)
+                        shortcutRoute(shortcutCard, settings.shortcutTarget)
                     }
-                // The start route already opens the card; the pending id must
-                // not trigger a second navigation from the composable.
-                container.pendingShortcutCard.value = null
                 ready = true
             }
         } else {
             lifecycleScope.launch {
-                container.settings.flow.first()
+                container.awaitSettings()
                 ready = true
             }
         }
 
         setContent {
+            if (!ready) return@setContent
             val settings by container.settingsState.collectAsStateWithLifecycle()
             LocawaTheme(settings = settings) {
                 LocawaApp(container = container, startRoute = startRoute)
@@ -68,24 +69,44 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        consumeShortcut(intent)
+        val id = extractShortcutCard(intent) ?: return
+        val data = container.wallet.state.value
+        if (data != null && container.settingsReady.value) {
+            prewarmBarcode(data, id, container.settingsState.value.shortcutTarget)
+        }
+        container.pendingShortcutCard.value = id
     }
 
-    /** Returns the card id of a shortcut launch, or null; warm launches go through the container. */
-    private fun consumeShortcut(intent: Intent?): Long? {
+    /** Returns the card id of a shortcut launch, or null. */
+    private fun extractShortcutCard(intent: Intent?): Long? {
         if (intent?.action != CardShortcuts.ACTION_OPEN_CARD) return null
         val id = intent.getLongExtra(CardShortcuts.EXTRA_CARD_ID, -1L)
         intent.removeExtra(CardShortcuts.EXTRA_CARD_ID)
-        if (id < 0) return null
-        container.pendingShortcutCard.value = id
-        return id
+        return id.takeIf { it >= 0 }
     }
 
-    private suspend fun shortcutRoute(cardId: Long): String {
-        val target =
-            container.settings.flow
-                .first()
-                .shortcutTarget
-        return if (target == ShortcutTarget.DETAILS) Routes.card(cardId) else Routes.show(cardId, 0)
+    private fun shortcutRoute(
+        cardId: Long,
+        target: ShortcutTarget,
+    ): String = if (target == ShortcutTarget.DETAILS) Routes.card(cardId) else Routes.show(cardId, 0)
+
+    /** Renders the first barcode into the memory cache while the UI tree is being built. */
+    private fun prewarmBarcode(
+        data: WalletData,
+        cardId: Long,
+        target: ShortcutTarget,
+    ) {
+        val code = data.codesOf(cardId).firstOrNull() ?: return
+        val format = BarcodeFormat.fromName(code.format) ?: BarcodeFormat.QR_CODE
+        val sizePx =
+            if (target == ShortcutTarget.DETAILS) {
+                1024
+            } else {
+                (resources.configuration.screenWidthDp * resources.displayMetrics.density).toInt().coerceIn(600, 1600)
+            }
+        if (BarcodeGenerator.cached(code.content, format, sizePx) != null) return
+        container.applicationScope.launch {
+            runCatching { BarcodeGenerator.renderAsync(code.content, format, sizePx) }
+        }
     }
 }

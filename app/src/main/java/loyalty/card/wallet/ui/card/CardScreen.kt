@@ -1,10 +1,12 @@
 package loyalty.card.wallet.ui.card
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -42,6 +46,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -51,15 +56,24 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -68,6 +82,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -75,6 +91,7 @@ import coil3.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import loyalty.card.wallet.AppContainer
 import loyalty.card.wallet.R
 import loyalty.card.wallet.barcode.BarcodeFormat
@@ -84,6 +101,9 @@ import loyalty.card.wallet.data.Card
 import loyalty.card.wallet.data.Code
 import loyalty.card.wallet.data.Photo
 import loyalty.card.wallet.data.PhotoFiles
+import loyalty.card.wallet.imaging.AdaptiveIcon
+import loyalty.card.wallet.imaging.BitmapIo
+import loyalty.card.wallet.imaging.IconCrop
 import loyalty.card.wallet.ui.components.AppDialog
 import loyalty.card.wallet.ui.components.AppDropdownMenu
 import loyalty.card.wallet.ui.components.AppDropdownMenuItem
@@ -108,6 +128,7 @@ import loyalty.card.wallet.ui.icons.arrow_back
 import loyalty.card.wallet.ui.icons.more_vert
 import loyalty.card.wallet.ui.icons.qr_code_2
 import java.io.File
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -161,12 +182,36 @@ fun CardScreen(
     var showGenerate by remember { mutableStateOf(false) }
     var codeMenuFor by remember { mutableStateOf<Code?>(null) }
     var showCardColor by remember { mutableStateOf(false) }
+    var showShortcutCrop by remember { mutableStateOf(false) }
+    var isUpdatingShortcut by remember { mutableStateOf(false) }
+    var showAlreadyPinnedDialog by remember { mutableStateOf(false) }
     var closing by remember(cardId) { mutableStateOf(false) }
 
     fun closeOnce() {
         if (!closing) {
             closing = true
             onBack()
+        }
+    }
+
+    fun pinShortcut(
+        crop: IconCrop,
+        isUpdate: Boolean,
+    ) {
+        val coverFile = photos.firstOrNull()?.let { container.wallet.photos.file(it.file) }
+        val label = card?.name?.takeIf { it.isNotBlank() } ?: context.getString(R.string.card_title)
+        scope.launch {
+            if (isUpdate) {
+                val ok = container.shortcuts.updatePin(cardId, label, coverFile, crop)
+                if (ok) {
+                    snackbar.showSnackbar(context.getString(R.string.shortcut_updated))
+                } else {
+                    snackbar.showSnackbar(context.getString(R.string.shortcut_failed))
+                }
+            } else {
+                val ok = container.shortcuts.requestPin(cardId, label, coverFile, crop)
+                if (!ok) snackbar.showSnackbar(context.getString(R.string.shortcut_failed))
+            }
         }
     }
 
@@ -355,13 +400,18 @@ fun CardScreen(
                             leadingIcon = loyalty.card.wallet.ui.icons.add_to_home_screen,
                             onClick = {
                                 menuOpen = false
-                                val coverFile = photos.firstOrNull()?.let { container.wallet.photos.file(it.file) }
-                                val label = card?.name?.takeIf { it.isNotBlank() } ?: context.getString(R.string.card_title)
                                 scope.launch {
-                                    val ok = container.shortcuts.requestPin(cardId, label, coverFile)
-                                    snackbar.showSnackbar(
-                                        context.getString(if (ok) R.string.shortcut_created else R.string.shortcut_failed),
-                                    )
+                                    val alreadyPinned = withContext(Dispatchers.IO) { container.shortcuts.isPinned(cardId) }
+                                    if (alreadyPinned) {
+                                        showAlreadyPinnedDialog = true
+                                    } else {
+                                        isUpdatingShortcut = false
+                                        if (photos.isNotEmpty()) {
+                                            showShortcutCrop = true
+                                        } else {
+                                            pinShortcut(IconCrop(), isUpdate = false)
+                                        }
+                                    }
                                 }
                             },
                         )
@@ -703,6 +753,27 @@ fun CardScreen(
         },
         onDismiss = { confirmDeletePhoto = null },
     )
+    if (showAlreadyPinnedDialog) {
+        AppDialog(
+            onDismiss = { showAlreadyPinnedDialog = false },
+            title = stringResource(R.string.shortcut_already_pinned_title),
+            message = stringResource(R.string.shortcut_already_pinned_message),
+            confirm =
+                DialogButton(
+                    text = stringResource(R.string.shortcut_update_action),
+                    onClick = {
+                        showAlreadyPinnedDialog = false
+                        isUpdatingShortcut = true
+                        if (photos.isNotEmpty()) {
+                            showShortcutCrop = true
+                        } else {
+                            pinShortcut(IconCrop(), isUpdate = true)
+                        }
+                    },
+                ),
+            dismiss = DialogButton(text = stringResource(R.string.cancel)),
+        )
+    }
     editingCode?.let { code ->
         GenerateCodeDialog(
             onDismiss = { editingCode = null },
@@ -758,6 +829,153 @@ fun CardScreen(
                 customTitle = stringResource(R.string.card_color_title),
                 confirmText = stringResource(R.string.ok),
                 cancelText = stringResource(R.string.cancel),
+            )
+        }
+    }
+    val shortcutCover = photos.firstOrNull()?.let { container.wallet.photos.file(it.file) }
+    if (showShortcutCrop && shortcutCover != null) {
+        ShortcutIconDialog(
+            photoFile = shortcutCover,
+            isUpdate = isUpdatingShortcut,
+            onDismiss = { showShortcutCrop = false },
+            onConfirm = { crop ->
+                showShortcutCrop = false
+                pinShortcut(crop, isUpdate = isUpdatingShortcut)
+            },
+        )
+    }
+}
+
+/**
+ * Interactive crop/zoom dialog for a shortcut icon. The bright rounded-square
+ * frame matches the 72dp visible center of a 108dp adaptive icon; the dimmed
+ * outer band serves as the adaptive bleed.
+ */
+@Composable
+private fun ShortcutIconDialog(
+    photoFile: File,
+    isUpdate: Boolean = false,
+    onDismiss: () -> Unit,
+    onConfirm: (IconCrop) -> Unit,
+) {
+    val image by produceState<ImageBitmap?>(initialValue = null, photoFile) {
+        value =
+            withContext(Dispatchers.IO) {
+                BitmapIo.decodeScaled(photoFile, 1024)?.asImageBitmap()
+            }
+    }
+    var zoom by remember(photoFile) { mutableFloatStateOf(1f) }
+    var offsetX by remember(photoFile) { mutableFloatStateOf(0f) }
+    var offsetY by remember(photoFile) { mutableFloatStateOf(0f) }
+    var boxSize by remember { mutableStateOf(IntSize.Zero) }
+    val framePath = remember { Path() }
+    val fullRectPath = remember { Path() }
+    val outsidePath = remember { Path() }
+
+    fun currentCrop(): IconCrop {
+        val side = minOf(boxSize.width, boxSize.height).toFloat()
+        if (side <= 0f) return IconCrop()
+        val frameSize = side * AdaptiveIcon.SAFE_FRAME_FRACTION
+        return IconCrop(zoom = zoom, offsetX = offsetX / frameSize, offsetY = offsetY / frameSize)
+    }
+
+    AppDialog(
+        onDismiss = onDismiss,
+        title = stringResource(if (isUpdate) R.string.shortcut_icon_update_title else R.string.shortcut_icon_title),
+        confirm =
+            DialogButton(
+                text = stringResource(if (isUpdate) R.string.shortcut_update_action else R.string.shortcut_icon_confirm),
+                enabled = image != null,
+                onClick = { onConfirm(currentCrop()) },
+            ),
+        dismiss = DialogButton(text = stringResource(R.string.cancel)),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier =
+                    Modifier
+                        .widthIn(max = 260.dp)
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                        .onSizeChanged { boxSize = it }
+                        .pointerInput(image, boxSize) {
+                            val bmp = image ?: return@pointerInput
+                            val side = minOf(size.width, size.height).toFloat()
+                            if (side <= 0f) return@pointerInput
+                            val frameSize = side * AdaptiveIcon.SAFE_FRAME_FRACTION
+                            val baseScale = maxOf(frameSize / bmp.width, frameSize / bmp.height)
+                            val center = Offset(size.width / 2f, size.height / 2f)
+                            detectTransformGestures { centroid, pan, gestureZoom, _ ->
+                                val oldZoom = zoom
+                                val newZoom = (oldZoom * gestureZoom).coerceIn(1f, AdaptiveIcon.MAX_ZOOM)
+                                val factor = newZoom / oldZoom
+                                val dispScale = baseScale * newZoom
+                                val maxX = ((bmp.width * dispScale - frameSize) / 2f).coerceAtLeast(0f)
+                                val maxY = ((bmp.height * dispScale - frameSize) / 2f).coerceAtLeast(0f)
+                                val nextX = offsetX * factor + (centroid.x - center.x) * (1f - factor) + pan.x
+                                val nextY = offsetY * factor + (centroid.y - center.y) * (1f - factor) + pan.y
+                                zoom = newZoom
+                                offsetX = nextX.coerceIn(-maxX, maxX)
+                                offsetY = nextY.coerceIn(-maxY, maxY)
+                            }
+                        },
+            ) {
+                val bmp = image
+                if (bmp != null) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val side = minOf(size.width, size.height)
+                        val frameSize = side * AdaptiveIcon.SAFE_FRAME_FRACTION
+                        val baseScale = maxOf(frameSize / bmp.width, frameSize / bmp.height)
+                        val dispScale = baseScale * zoom
+                        val drawW = bmp.width * dispScale
+                        val drawH = bmp.height * dispScale
+                        val left = (size.width - drawW) / 2f + offsetX
+                        val top = (size.height - drawH) / 2f + offsetY
+                        drawImage(
+                            image = bmp,
+                            dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
+                            dstSize = IntSize(drawW.roundToInt(), drawH.roundToInt()),
+                        )
+
+                        val frameLeft = (size.width - frameSize) / 2f
+                        val frameTop = (size.height - frameSize) / 2f
+                        val corner = frameSize * 0.22f
+                        framePath.reset()
+                        framePath.addRoundRect(
+                            RoundRect(
+                                left = frameLeft,
+                                top = frameTop,
+                                right = frameLeft + frameSize,
+                                bottom = frameTop + frameSize,
+                                cornerRadius = CornerRadius(corner, corner),
+                            ),
+                        )
+                        fullRectPath.reset()
+                        fullRectPath.addRect(Rect(Offset.Zero, size))
+                        outsidePath.reset()
+                        outsidePath.op(fullRectPath, framePath, PathOperation.Difference)
+                        clipPath(outsidePath) {
+                            drawRect(Color.Black.copy(alpha = 0.55f))
+                        }
+                        drawPath(
+                            path = framePath,
+                            color = Color.White.copy(alpha = 0.85f),
+                            style = Stroke(width = 1.5.dp.toPx()),
+                        )
+                    }
+                }
+            }
+            Text(
+                text = stringResource(R.string.shortcut_icon_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
             )
         }
     }

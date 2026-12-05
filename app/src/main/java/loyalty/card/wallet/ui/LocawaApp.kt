@@ -1,6 +1,8 @@
 package loyalty.card.wallet.ui
 
+import android.app.Activity
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -10,9 +12,9 @@ import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import kotlinx.coroutines.flow.first
 import loyalty.card.wallet.AppContainer
 import loyalty.card.wallet.EditorSource
 import loyalty.card.wallet.R
@@ -52,6 +54,7 @@ fun LocawaApp(
     startRoute: String = Routes.HOME,
 ) {
     val navController = rememberNavController()
+    val context = LocalContext.current
 
     // Navigation helpers are scoped to the calling NavBackStackEntry: once it
     // starts leaving, currentBackStackEntry updates synchronously, so duplicate
@@ -68,11 +71,11 @@ fun LocawaApp(
         }
     }
 
-    /** Back from a screen opened directly by a shortcut lands on Home instead of leaving the app. */
-    fun NavBackStackEntry.safeBackOrHome() {
+    /** Back from a screen opened directly by a shortcut exits to the launcher instead of opening Home. */
+    fun NavBackStackEntry.safeBackOrExit() {
         if (navController.currentBackStackEntry != this) return
         if (navController.previousBackStackEntry == null) {
-            navController.navigate(Routes.HOME) { popUpTo(0) { inclusive = true } }
+            (context as? Activity)?.finish()
         } else {
             navController.popBackStack()
         }
@@ -91,26 +94,25 @@ fun LocawaApp(
         }
     }
 
-    val context = LocalContext.current
     val pendingCard by container.pendingShortcutCard.collectAsStateWithLifecycle()
     val wallet by container.wallet.state.collectAsStateWithLifecycle()
+    val currentEntry by navController.currentBackStackEntryAsState()
 
-    // Shortcut targets open on top of Home regardless of what was shown before.
+    // Shortcut targets replace the whole back stack so switching from one open
+    // shortcut card to another works directly and Back still returns to the launcher.
     LaunchedEffect(pendingCard, wallet) {
         val id = pendingCard ?: return@LaunchedEffect
         val data = wallet ?: return@LaunchedEffect
         if (data.card(id) == null) {
             Toast.makeText(context, R.string.card_not_found, Toast.LENGTH_SHORT).show()
-            navController.navigate(Routes.HOME) { popUpTo(0) { inclusive = true } }
+            navController.navigate(Routes.HOME) {
+                popUpTo(navController.graph.id) { inclusive = true }
+            }
         } else {
-            val target =
-                container.settings.flow
-                    .first()
-                    .shortcutTarget
+            val target = container.settingsState.value.shortcutTarget
             val route = if (target == ShortcutTarget.DETAILS) Routes.card(id) else Routes.show(id, 0)
             navController.navigate(route) {
-                popUpTo(0) { inclusive = true }
-                launchSingleTop = true
+                popUpTo(navController.graph.id) { inclusive = true }
             }
         }
         container.pendingShortcutCard.value = null
@@ -147,10 +149,13 @@ fun LocawaApp(
             arguments = listOf(navArgument("id") { type = NavType.LongType }),
         ) { entry ->
             val id = entry.arguments?.getLong("id") ?: -1L
+            BackHandler(enabled = currentEntry == entry && navController.previousBackStackEntry == null) {
+                entry.safeBackOrExit()
+            }
             CardScreen(
                 container = container,
                 cardId = id,
-                onBack = { entry.safeBackOrHome() },
+                onBack = { entry.safeBackOrExit() },
                 onShow = { index -> entry.safeNavigate(Routes.show(id, index)) },
                 onEditPhoto = { photoId ->
                     if (navController.currentBackStackEntry == entry) {
@@ -176,7 +181,7 @@ fun LocawaApp(
                 container = container,
                 cardId = entry.arguments?.getLong("cardId") ?: -1L,
                 initialIndex = entry.arguments?.getInt("index") ?: 0,
-                onBack = { entry.safeBackOrHome() },
+                onBack = { entry.safeBackOrExit() },
             )
         }
         composable(
@@ -197,7 +202,7 @@ fun LocawaApp(
                 container = container,
                 cardId = entry.arguments?.getLong("cardId") ?: Routes.CARD_NEW,
                 folderId = entry.arguments?.getLong("folderId")?.takeIf { it >= 0 },
-                onDone = { entry.safeBackOrHome() },
+                onDone = { entry.safeBackOrExit() },
             )
         }
         composable(Routes.SETTINGS) { entry ->
