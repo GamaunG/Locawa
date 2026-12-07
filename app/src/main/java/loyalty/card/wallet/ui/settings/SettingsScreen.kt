@@ -35,9 +35,9 @@ import kotlinx.coroutines.withContext
 import loyalty.card.wallet.AppContainer
 import loyalty.card.wallet.R
 import loyalty.card.wallet.data.Backup
+import loyalty.card.wallet.data.CardNamesMode
 import loyalty.card.wallet.data.ShortcutTarget
 import loyalty.card.wallet.data.WalletData
-import loyalty.card.wallet.ui.components.AppButtonGroup
 import loyalty.card.wallet.ui.components.AppSelectField
 import loyalty.card.wallet.ui.components.AppSnackbarHost
 import loyalty.card.wallet.ui.components.ColorSwatchPicker
@@ -201,11 +201,18 @@ fun SettingsScreen(
 
             SectionHeader(title = stringResource(R.string.settings_display), icon = grid_view)
             GroupedCard {
-                SettingToggleRow(
-                    title = stringResource(R.string.settings_show_card_names),
-                    desc = stringResource(R.string.settings_show_card_names_desc),
-                    checked = s.showCardNames,
-                    onCheckedChange = { on -> scope.launch { container.settings.setShowCardNames(on) } },
+                val nameOptions = listOf(CardNamesMode.ALL, CardNamesMode.WITHOUT_PHOTO, CardNamesMode.NONE)
+                val nameLabels =
+                    listOf(
+                        stringResource(R.string.card_names_all),
+                        stringResource(R.string.card_names_without_photo),
+                        stringResource(R.string.card_names_none),
+                    )
+                SettingButtonGroupRow(
+                    title = stringResource(R.string.settings_card_names),
+                    options = nameLabels,
+                    selected = nameOptions.indexOf(s.cardNamesMode),
+                    onSelect = { i -> scope.launch { container.settings.setCardNamesMode(nameOptions[i]) } },
                 )
             }
 
@@ -233,20 +240,18 @@ fun SettingsScreen(
                     )
                 }
                 SettingDivider()
-                SettingInlineRow(title = stringResource(R.string.settings_shortcut_target)) {
-                    AppButtonGroup(
-                        options = listOf(stringResource(R.string.shortcut_target_show), stringResource(R.string.shortcut_target_details)),
-                        selected = if (s.shortcutTarget == ShortcutTarget.SHOW) 0 else 1,
-                        onSelect = { i ->
-                            scope.launch {
-                                container.settings.setShortcutTarget(
-                                    if (i == 0) ShortcutTarget.SHOW else ShortcutTarget.DETAILS,
-                                )
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                SettingButtonGroupRow(
+                    title = stringResource(R.string.settings_shortcut_target),
+                    options = listOf(stringResource(R.string.shortcut_target_show), stringResource(R.string.shortcut_target_details)),
+                    selected = if (s.shortcutTarget == ShortcutTarget.SHOW) 0 else 1,
+                    onSelect = { i ->
+                        scope.launch {
+                            container.settings.setShortcutTarget(
+                                if (i == 0) ShortcutTarget.SHOW else ShortcutTarget.DETAILS,
+                            )
+                        }
+                    },
+                )
             }
 
             SectionHeader(title = stringResource(R.string.settings_data), icon = download)

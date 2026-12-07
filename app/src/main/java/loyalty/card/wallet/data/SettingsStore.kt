@@ -31,6 +31,13 @@ enum class DisplayMode {
 }
 
 @Serializable
+enum class CardNamesMode {
+    ALL,
+    WITHOUT_PHOTO,
+    NONE,
+}
+
+@Serializable
 enum class ShortcutTarget {
     /** Fullscreen code presentation. */
     SHOW,
@@ -53,8 +60,7 @@ data class AppSettings(
     val gridColumnsPortrait: Int = DEFAULT_GRID_COLUMNS_PORTRAIT,
     val gridColumnsLandscape: Int = DEFAULT_GRID_COLUMNS_LANDSCAPE,
     val displayMode: DisplayMode = DisplayMode.GRID,
-    /** Show card names on the main screen. */
-    val showCardNames: Boolean = false,
+    val cardNamesMode: CardNamesMode = CardNamesMode.ALL,
 )
 
 /** Backup-friendly mirror of [AppSettings]. */
@@ -71,7 +77,7 @@ data class SettingsJson(
     val gridColumnsPortrait: Int = DEFAULT_GRID_COLUMNS_PORTRAIT,
     val gridColumnsLandscape: Int = DEFAULT_GRID_COLUMNS_LANDSCAPE,
     val displayMode: DisplayMode = DisplayMode.GRID,
-    val showCardNames: Boolean = false,
+    val cardNamesMode: CardNamesMode = CardNamesMode.ALL,
 )
 
 private val Context.prefs: DataStore<Preferences> by preferencesDataStore("settings")
@@ -97,7 +103,7 @@ class SettingsStore(
             val gridColumnsPortrait = intPreferencesKey("gridColumnsPortrait")
             val gridColumnsLandscape = intPreferencesKey("gridColumnsLandscape")
             val displayMode = stringPreferencesKey("displayMode")
-            val showCardNames = booleanPreferencesKey("showCardNames")
+            val cardNamesMode = stringPreferencesKey("cardNamesMode")
         }
 
     private fun Preferences.toSettings(): AppSettings {
@@ -118,7 +124,7 @@ class SettingsStore(
                 (this[keys.gridColumnsLandscape] ?: d.gridColumnsLandscape)
                     .coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS_LANDSCAPE),
             displayMode = enumOr(this[keys.displayMode], d.displayMode),
-            showCardNames = this[keys.showCardNames] ?: d.showCardNames,
+            cardNamesMode = enumOr(this[keys.cardNamesMode], d.cardNamesMode),
         )
     }
 
@@ -162,7 +168,7 @@ class SettingsStore(
 
     suspend fun setDisplayMode(v: DisplayMode) = context.prefs.edit { it[keys.displayMode] = v.name }
 
-    suspend fun setShowCardNames(v: Boolean) = context.prefs.edit { it[keys.showCardNames] = v }
+    suspend fun setCardNamesMode(v: CardNamesMode) = context.prefs.edit { it[keys.cardNamesMode] = v.name }
 
     fun toJson(s: AppSettings): JsonObject =
         json
@@ -180,7 +186,7 @@ class SettingsStore(
                     s.gridColumnsPortrait,
                     s.gridColumnsLandscape,
                     s.displayMode,
-                    s.showCardNames,
+                    s.cardNamesMode,
                 ),
             ).jsonObject
 
@@ -200,7 +206,7 @@ class SettingsStore(
             it[keys.gridColumnsPortrait] = s.gridColumnsPortrait.coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS_PORTRAIT)
             it[keys.gridColumnsLandscape] = s.gridColumnsLandscape.coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS_LANDSCAPE)
             it[keys.displayMode] = s.displayMode.name
-            it[keys.showCardNames] = s.showCardNames
+            it[keys.cardNamesMode] = s.cardNamesMode.name
         }
     }
 

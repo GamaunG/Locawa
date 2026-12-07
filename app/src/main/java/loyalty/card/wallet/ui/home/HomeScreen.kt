@@ -106,6 +106,7 @@ import loyalty.card.wallet.AppContainer
 import loyalty.card.wallet.R
 import loyalty.card.wallet.data.CARD_RATIO
 import loyalty.card.wallet.data.Card
+import loyalty.card.wallet.data.CardNamesMode
 import loyalty.card.wallet.data.DisplayMode
 import loyalty.card.wallet.data.Photo
 import loyalty.card.wallet.data.PhotoFiles
@@ -965,7 +966,8 @@ fun HomeScreen(
                                                     photoFiles = container.wallet.photos,
                                                     dd = dd,
                                                     highlighted = folderTargetId == item.id && dd.draggingId != item.id,
-                                                    showCardNames = settings.showCardNames,
+                                                    cardNamesMode = settings.cardNamesMode,
+                                                    topName = false,
                                                     selectionMode = inSelectionMode && !moveMode,
                                                     selected = !moveMode && item.id in selectedIds,
                                                     dragEnabled = !inSelectionMode && !moveMode,
@@ -1015,7 +1017,7 @@ fun HomeScreen(
                                 folderMeta = folderMeta,
                                 photoFiles = container.wallet.photos,
                                 folderTargetId = folderTargetId,
-                                showCardNames = settings.showCardNames,
+                                cardNamesMode = settings.cardNamesMode,
                                 selectionMode = inSelectionMode && !moveMode,
                                 selectedIds = if (moveMode) emptySet() else selectedIds,
                                 dragEnabled = !inSelectionMode && !moveMode,
@@ -1080,7 +1082,8 @@ fun HomeScreen(
                     cover = coversByCard[dragged.id],
                     folderCards = folderMeta[dragged.id]?.second.orEmpty(),
                     photoFiles = container.wallet.photos,
-                    showName = settings.showCardNames,
+                    namesMode = settings.cardNamesMode,
+                    topName = settings.displayMode == DisplayMode.STACK,
                     modifier = Modifier.fillMaxSize(),
                 )
                 if (folderAction || overAppBar) {
@@ -1222,7 +1225,7 @@ private fun StackDeck(
     folderMeta: Map<Long, Pair<Int, List<FolderCardPreview>>>,
     photoFiles: PhotoFiles,
     folderTargetId: Long?,
-    showCardNames: Boolean,
+    cardNamesMode: CardNamesMode,
     selectionMode: Boolean,
     selectedIds: Set<Long>,
     dragEnabled: Boolean,
@@ -1340,7 +1343,8 @@ private fun StackDeck(
                                 photoFiles = photoFiles,
                                 dd = dd,
                                 highlighted = folderTargetId == item.id && dd.draggingId != item.id,
-                                showCardNames = showCardNames,
+                                cardNamesMode = cardNamesMode,
+                                topName = true,
                                 selectionMode = selectionMode,
                                 selected = item.id in selectedIds,
                                 dragEnabled = dragEnabled,
@@ -1506,7 +1510,8 @@ private fun TileItem(
     photoFiles: PhotoFiles,
     dd: DragDropState<Long>,
     highlighted: Boolean,
-    showCardNames: Boolean,
+    cardNamesMode: CardNamesMode,
+    topName: Boolean,
     selectionMode: Boolean,
     selected: Boolean,
     dragEnabled: Boolean,
@@ -1526,7 +1531,8 @@ private fun TileItem(
         compactCountText = folderCardCount?.toString(),
         highlighted = highlighted,
         dimmed = isDragged,
-        showName = showCardNames,
+        namesMode = cardNamesMode,
+        topName = topName,
         selectionMode = selectionMode,
         selected = selected,
         onClick = onClick,

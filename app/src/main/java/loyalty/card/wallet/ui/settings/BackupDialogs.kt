@@ -49,6 +49,7 @@ import loyalty.card.wallet.AppContainer
 import loyalty.card.wallet.R
 import loyalty.card.wallet.data.Backup
 import loyalty.card.wallet.data.Card
+import loyalty.card.wallet.data.CardNamesMode
 import loyalty.card.wallet.data.Photo
 import loyalty.card.wallet.data.PhotoFiles
 import loyalty.card.wallet.data.WalletData
@@ -118,7 +119,7 @@ fun ExportDialog(
                                             settings.gridColumnsPortrait,
                                             settings.gridColumnsLandscape,
                                             settings.displayMode,
-                                            settings.showCardNames,
+                                            settings.cardNamesMode,
                                         ),
                                     data = container.wallet.awaitLoaded(),
                                     photoFiles = container.wallet.photos,
@@ -519,7 +520,7 @@ private fun BackupPickerDialog(
                                             } else {
                                                 totalChildren.toString()
                                             },
-                                        showName = true,
+                                        namesMode = CardNamesMode.ALL,
                                         selectionMode = true,
                                         selected = folderSelected,
                                         indeterminate = folderPartial,
@@ -547,7 +548,7 @@ private fun BackupPickerDialog(
                                         cover = coversByCard[card.id],
                                         folderCards = emptyList(),
                                         photoFiles = photoFiles,
-                                        showName = true,
+                                        namesMode = CardNamesMode.ALL,
                                         selectionMode = true,
                                         selected = isSelected,
                                         onClick =

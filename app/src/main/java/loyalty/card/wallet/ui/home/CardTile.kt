@@ -55,6 +55,7 @@ import loyalty.card.wallet.data.CARD_CORNER_RATIO
 import loyalty.card.wallet.data.CARD_RATIO
 import loyalty.card.wallet.data.Card
 import loyalty.card.wallet.data.CardAppearance
+import loyalty.card.wallet.data.CardNamesMode
 import loyalty.card.wallet.data.CardStyle
 import loyalty.card.wallet.data.Photo
 import loyalty.card.wallet.data.PhotoFiles
@@ -91,12 +92,17 @@ fun CardTile(
     onClick: (() -> Unit)? = null,
     highlighted: Boolean = false,
     dimmed: Boolean = false,
-    showName: Boolean = true,
+    namesMode: CardNamesMode = CardNamesMode.ALL,
+    topName: Boolean = false,
     selectionMode: Boolean = false,
     selected: Boolean = false,
     indeterminate: Boolean = false,
     onSelectionClick: (() -> Unit)? = null,
 ) {
+    val showFolderBar = card.isFolder && namesMode != CardNamesMode.NONE
+    val showPhotoOverlay = !card.isFolder && cover != null && card.name.isNotBlank() && namesMode == CardNamesMode.ALL
+    val showGeneratedName = namesMode != CardNamesMode.NONE
+
     Surface(
         shape = CardShape,
         color = Color(card.color),
@@ -119,19 +125,29 @@ fun CardTile(
             val density = LocalDensity.current
 
             when {
-                card.isFolder -> FolderCollage(folderCards, photoFiles, card.color)
-                cover != null -> CoverImage(cover, photoFiles)
-                // Photo-less cards always carry the name: it is the only identity
-                // of the generated background, so the names toggle does not apply to them.
-                else -> GeneratedPreview(card.name, card.appearance)
+                card.isFolder -> {
+                    FolderCollage(folderCards, photoFiles, card.color, showGeneratedNames = showGeneratedName)
+                }
+                cover != null -> {
+                    CoverImage(cover, photoFiles)
+                }
+                else -> {
+                    GeneratedPreview(
+                        name = if (showGeneratedName) card.name else "",
+                        appearance = card.appearance,
+                        topName = topName,
+                        selectionShift = selectionMode,
+                    )
+                }
             }
-            // Folder names and counts are always shown regardless of the showCardNames setting.
-            if (card.isFolder || (showName && cover != null && card.name.isNotBlank())) {
+            if (showFolderBar || showPhotoOverlay) {
                 val horizPad = (12f * scale).dp
                 val vertPad = (10f * scale).dp
+                val startPad = if (selectionMode && topName) selectionNameStartPad(scale) else horizPad
                 val pillHorizPad = (9f * scale).dp
                 val pillVertPad = (3.5f * scale).dp
                 val gap = (8f * scale).dp
+                val maxNameLines = if (topName) 1 else 2
                 val nameStyle =
                     MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.SemiBold,
@@ -153,12 +169,23 @@ fun CardTile(
                             countText
                         } else {
                             val textMeasurer = rememberTextMeasurer()
+                            val startPadPx = with(density) { startPad.toPx() }
                             val horizPadPx = with(density) { horizPad.toPx() }
                             val pillHorizPadPx = with(density) { pillHorizPad.toPx() }
                             val gapPx = with(density) { gap.toPx() }
-                            val rowWidthPx = (constraints.maxWidth - horizPadPx * 2f).roundToInt().coerceAtLeast(0)
+                            val rowWidthPx = (constraints.maxWidth - startPadPx - horizPadPx).roundToInt().coerceAtLeast(0)
                             val useCompact =
-                                remember(card.name, countText, compact, nameStyle, pillStyle, rowWidthPx, pillHorizPadPx, gapPx) {
+                                remember(
+                                    card.name,
+                                    countText,
+                                    compact,
+                                    nameStyle,
+                                    pillStyle,
+                                    rowWidthPx,
+                                    pillHorizPadPx,
+                                    gapPx,
+                                    maxNameLines,
+                                ) {
                                     val fullPill =
                                         textMeasurer.measure(
                                             text = countText,
@@ -180,7 +207,7 @@ fun CardTile(
                                                 .measure(
                                                     text = card.name,
                                                     style = nameStyle,
-                                                    maxLines = 2,
+                                                    maxLines = maxNameLines,
                                                     overflow = TextOverflow.Ellipsis,
                                                     constraints = Constraints(maxWidth = availNameW),
                                                 ).hasVisualOverflow
@@ -191,30 +218,39 @@ fun CardTile(
                         }
                     }
 
+                // Stack mode leaves only the top strip of collapsed cards uncovered, so
+                // the gradient and label move to the top edge there.
+                val gradientBrush =
+                    if (topName) {
+                        Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.55f),
+                            0.38f to Color.Transparent,
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            0.55f to Color.Transparent,
+                            1f to Color.Black.copy(alpha = 0.55f),
+                        )
+                    }
                 Box(
                     modifier =
                         Modifier
                             .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    0.55f to Color.Transparent,
-                                    1f to Color.Black.copy(alpha = 0.55f),
-                                ),
-                            ),
+                            .background(gradientBrush),
                 )
                 Row(
                     modifier =
                         Modifier
-                            .align(Alignment.BottomStart)
+                            .align(if (topName) Alignment.TopStart else Alignment.BottomStart)
                             .fillMaxWidth()
-                            .padding(horizontal = horizPad, vertical = vertPad),
+                            .padding(start = startPad, end = horizPad, top = vertPad, bottom = vertPad),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = card.name,
                         style = nameStyle,
                         color = Color.White,
-                        maxLines = 2,
+                        maxLines = maxNameLines,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
@@ -266,6 +302,13 @@ fun CardTile(
             }
         }
     }
+}
+
+private fun selectionNameStartPad(scale: Float): Dp {
+    val badgeScale = scale.coerceIn(0.65f, 1.15f)
+    val badgePad = (8f * scale.coerceAtLeast(0.5f)).dp
+    val badgeSize = (24f * badgeScale).dp
+    return badgePad + badgeSize + (8f * scale).dp
 }
 
 @Composable
@@ -332,6 +375,7 @@ private fun FolderCollage(
     cards: List<FolderCardPreview>,
     photoFiles: PhotoFiles,
     fallbackColor: Long,
+    showGeneratedNames: Boolean = true,
 ) {
     val shown = cards.take(4)
     if (shown.isEmpty()) {
@@ -363,7 +407,7 @@ private fun FolderCollage(
                             }
                             entry != null -> {
                                 GeneratedPreview(
-                                    name = entry.card.name,
+                                    name = if (showGeneratedNames) entry.card.name else "",
                                     appearance = entry.card.appearance,
                                 )
                             }
@@ -384,6 +428,8 @@ fun GeneratedPreview(
     name: String,
     appearance: CardAppearance,
     modifier: Modifier = Modifier,
+    topName: Boolean = false,
+    selectionShift: Boolean = false,
 ) {
     val base = Color(appearance.color)
     val baseLum = base.luminance()
@@ -488,32 +534,65 @@ fun GeneratedPreview(
         }
 
         val textStyle =
-            MaterialTheme.typography.titleLarge.copy(
-                fontWeight = FontWeight.Bold,
-                fontSize = (23f * scale).sp,
-                lineHeight = (28f * scale).sp,
-            )
+            if (topName) {
+                MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = (18f * scale).sp,
+                    lineHeight = (22f * scale).sp,
+                )
+            } else {
+                MaterialTheme.typography.titleLarge.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = (23f * scale).sp,
+                    lineHeight = (28f * scale).sp,
+                )
+            }
+
+        val horizPad = (12f * scale).dp
+        val startPad = if (topName && selectionShift) selectionNameStartPad(scale) else horizPad
 
         if (appearance.style == CardStyle.PILL) {
             if (name.isNotEmpty()) {
-                Box(
-                    modifier =
-                        Modifier
-                            .align(Alignment.Center)
-                            .padding(horizontal = (12f * scale).dp)
-                            .clip(RoundedCornerShape(100.dp))
-                            .background(pillBg)
-                            .padding(horizontal = (18f * scale).dp, vertical = (7f * scale).dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = name,
-                        style = textStyle,
-                        color = textColor,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                if (topName) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .align(Alignment.TopStart)
+                                .padding(start = startPad, end = horizPad, top = (7f * scale).dp)
+                                .clip(RoundedCornerShape(100.dp))
+                                .background(pillBg)
+                                .padding(horizontal = (14f * scale).dp, vertical = (4f * scale).dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Text(
+                            text = name,
+                            style = textStyle,
+                            color = textColor,
+                            textAlign = TextAlign.Start,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier =
+                            Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = horizPad)
+                                .clip(RoundedCornerShape(100.dp))
+                                .background(pillBg)
+                                .padding(horizontal = (18f * scale).dp, vertical = (7f * scale).dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = name,
+                            style = textStyle,
+                            color = textColor,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             } else {
                 Box(
@@ -526,15 +605,30 @@ fun GeneratedPreview(
                 )
             }
         } else if (name.isNotEmpty()) {
-            Text(
-                text = name,
-                style = textStyle,
-                color = textColor,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.align(Alignment.Center).padding(horizontal = (16f * scale).dp),
-            )
+            if (topName) {
+                Text(
+                    text = name,
+                    style = textStyle,
+                    color = textColor,
+                    textAlign = TextAlign.Start,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopStart)
+                            .padding(start = startPad, end = horizPad, top = (10f * scale).dp),
+                )
+            } else {
+                Text(
+                    text = name,
+                    style = textStyle,
+                    color = textColor,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.align(Alignment.Center).padding(horizontal = (16f * scale).dp),
+                )
+            }
         }
     }
 }

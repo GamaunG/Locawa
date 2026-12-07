@@ -147,8 +147,10 @@
     <string name="settings_palette_style">Palette style</string>
     <string name="settings_spec_version">Color specification</string>
     <string name="settings_display">Display</string>
-    <string name="settings_show_card_names">Show card names</string>
-    <string name="settings_show_card_names_desc">On the main screen</string>
+    <string name="settings_card_names">Card names</string>
+    <string name="card_names_all">All</string>
+    <string name="card_names_without_photo">No photo</string>
+    <string name="card_names_none">Hidden</string>
     <string name="settings_presentation">Code presentation</string>
     <string name="settings_brightness">Increase screen brightness</string>
     <string name="settings_brightness_desc">While a code is shown full screen</string>
