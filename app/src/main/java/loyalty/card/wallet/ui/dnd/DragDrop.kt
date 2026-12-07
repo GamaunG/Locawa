@@ -16,8 +16,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -56,6 +56,9 @@ class DragDropState<T : Any>(
     val slotRects: MutableMap<Int, Rect> = mutableStateMapOf()
 
     private var dragStartCenter = Offset.Zero
+    private var activePointerId: PointerId? = null
+    private var activeOnDrop: ((DragResult<T>) -> Unit)? = null
+    private var activeOnCancel: (() -> Unit)? = null
 
     val isActive: Boolean get() = draggingId != null
     val overAppBar: Boolean get() = appBarBounds?.contains(dragCenter) == true
@@ -63,6 +66,9 @@ class DragDropState<T : Any>(
     fun startDrag(
         id: T,
         fingerInWindow: Offset,
+        pointerId: PointerId? = null,
+        onDrop: ((DragResult<T>) -> Unit)? = null,
+        onCancel: (() -> Unit)? = null,
     ) {
         val bounds = itemBounds[id] ?: return
         draggingId = id
@@ -71,11 +77,14 @@ class DragDropState<T : Any>(
         dragCenter = fingerInWindow
         grabOffset = fingerInWindow - bounds.topLeft
         hasMoved = false
+        activePointerId = pointerId
+        activeOnDrop = onDrop
+        activeOnCancel = onCancel
     }
 
-    fun dragBy(delta: Offset) {
+    fun dragTo(fingerInWindow: Offset) {
         if (draggingId == null) return
-        dragCenter += delta
+        dragCenter = fingerInWindow
         if (!hasMoved && movedBeyond(dragStartCenter, dragCenter, dragSlopPx)) {
             hasMoved = true
         }
@@ -129,10 +138,28 @@ class DragDropState<T : Any>(
 
     fun cancelDrag() = clear()
 
+    internal fun matchesPointer(id: PointerId): Boolean = activePointerId == id
+
+    internal fun finishDrag() {
+        val callback = activeOnDrop
+        val result = endDrag()
+        if (result != null) callback?.invoke(result)
+    }
+
+    internal fun abortDrag() {
+        val callback = activeOnCancel
+        val hadDrag = draggingId != null
+        cancelDrag()
+        if (hadDrag) callback?.invoke()
+    }
+
     private fun clear() {
         draggingId = null
         draggedBounds = null
         hasMoved = false
+        activePointerId = null
+        activeOnDrop = null
+        activeOnCancel = null
     }
 
     private fun distanceSquared(
@@ -160,13 +187,38 @@ fun <T : Any> rememberDragDropState(): DragDropState<T> {
     return remember(hysteresisPx, dragSlopPx) { DragDropState(hysteresisPx, dragSlopPx) }
 }
 
-/** Marker for the overlay root; converts window coordinates to the overlay's local space. */
-fun Modifier.dragDropRoot(state: DragDropState<*>): Modifier = onGloballyPositioned { state.rootPositionInWindow = it.positionInWindow() }
+/** Overlay root: converts window coordinates to local space and tracks the active drag pointer so item reordering cannot cancel it. */
+fun Modifier.dragDropRoot(state: DragDropState<*>): Modifier =
+    onGloballyPositioned { state.rootPositionInWindow = it.positionInWindow() }
+        .pointerInput(state) {
+            try {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (!state.isActive) continue
+                        val change = event.changes.firstOrNull { state.matchesPointer(it.id) }
+                        if (change == null || !change.pressed) {
+                            change?.consume()
+                            state.finishDrag()
+                            continue
+                        }
+                        state.dragTo(state.rootPositionInWindow + change.position)
+                        // Consume in Initial pass so inner clickables and scrollables cancel instead of firing on release.
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            } catch (e: CancellationException) {
+                state.abortDrag()
+                throw e
+            }
+        }
 
 /**
  * Registers item [id] at list position [slotIndex] for drag and drop; [onDrop]
  * receives the result of a finished drag. With [freezeSlotsWhileActive] the slot
- * geometry stays anchored while the list animates its live reorder preview.
+ * geometry stays anchored while the list animates its live reorder preview; set
+ * [trackSlots] to false when an external layout source (such as LazyGridLayoutInfo)
+ * populates [DragDropState.slotRects].
  */
 @Composable
 fun <T : Any> Modifier.dragDropItem(
@@ -174,6 +226,7 @@ fun <T : Any> Modifier.dragDropItem(
     id: T,
     slotIndex: Int,
     freezeSlotsWhileActive: Boolean = false,
+    trackSlots: Boolean = true,
     maxSlotHeightPx: Float? = null,
     enabled: Boolean = true,
     onDragStarted: () -> Unit = {},
@@ -187,52 +240,41 @@ fun <T : Any> Modifier.dragDropItem(
     DisposableEffect(id) {
         onDispose { state.itemBounds.remove(id) }
     }
-    DisposableEffect(slotIndex) {
-        onDispose { if (!state.isActive) state.slotRects.remove(slotIndex) }
+    DisposableEffect(slotIndex, trackSlots) {
+        onDispose { if (trackSlots && !state.isActive) state.slotRects.remove(slotIndex) }
     }
     return this
         .onGloballyPositioned {
             if (!it.isAttached) return@onGloballyPositioned
             val bounds = it.boundsInWindow()
             state.itemBounds[id] = bounds
-            val slotRect =
-                if (maxSlotHeightPx != null && bounds.height > maxSlotHeightPx) {
-                    bounds.copy(bottom = bounds.top + maxSlotHeightPx)
-                } else {
-                    bounds
+            if (trackSlots) {
+                val slotRect =
+                    if (maxSlotHeightPx != null && bounds.height > maxSlotHeightPx) {
+                        bounds.copy(bottom = bounds.top + maxSlotHeightPx)
+                    } else {
+                        bounds
+                    }
+                if (!state.isActive || !freezeSlotsWhileActive || slotIndex !in state.slotRects) {
+                    state.slotRects[slotIndex] = slotRect
                 }
-            if (!state.isActive || !freezeSlotsWhileActive || slotIndex !in state.slotRects) {
-                state.slotRects[slotIndex] = slotRect
             }
         }.pointerInput(id) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
+                if (state.isActive) return@awaitEachGesture
                 val drag = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                if (state.isActive) return@awaitEachGesture
                 val topLeft = state.itemBounds[id]?.topLeft ?: return@awaitEachGesture
-                state.startDrag(id, topLeft + drag.position)
+                state.startDrag(
+                    id = id,
+                    fingerInWindow = topLeft + drag.position,
+                    pointerId = drag.id,
+                    onDrop = { currentOnDrop.value(it) },
+                    onCancel = { currentOnCancel.value() },
+                )
                 if (!state.isActive) return@awaitEachGesture
                 currentOnStarted.value()
-                try {
-                    while (true) {
-                        // Consume in Initial pass so the inner clickable cancels instead of firing onClick on release.
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        val change = event.changes.firstOrNull { it.id == drag.id }
-                        if (change == null || !change.pressed) {
-                            change?.consume()
-                            state.endDrag()?.let { currentOnDrop.value(it) }
-                            break
-                        }
-                        val delta = change.positionChange()
-                        if (delta != Offset.Zero) {
-                            state.dragBy(delta)
-                        }
-                        change.consume()
-                    }
-                } catch (e: CancellationException) {
-                    state.cancelDrag()
-                    currentOnCancel.value()
-                    throw e
-                }
             }
         }
 }

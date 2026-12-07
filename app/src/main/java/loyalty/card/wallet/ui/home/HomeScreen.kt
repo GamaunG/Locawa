@@ -12,6 +12,8 @@ import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.scrollable
@@ -30,6 +32,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridLayoutInfo
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -55,6 +58,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
@@ -68,6 +72,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -87,6 +92,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -138,12 +145,15 @@ import loyalty.card.wallet.ui.icons.folder_off
 import loyalty.card.wallet.ui.icons.grid_view
 import loyalty.card.wallet.ui.icons.image
 import loyalty.card.wallet.ui.icons.photo_camera
+import loyalty.card.wallet.ui.icons.playlist_add_check
 import loyalty.card.wallet.ui.icons.qr_code_2
 import loyalty.card.wallet.ui.icons.view_agenda
 import loyalty.card.wallet.ui.icons.view_list
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import loyalty.card.wallet.ui.icons.folder as folder_icon
 import loyalty.card.wallet.ui.icons.settings as settings_icon
@@ -190,6 +200,11 @@ fun HomeScreen(
     var showCreateFolder by remember { mutableStateOf(false) }
     var leftFolder by remember(folderId) { mutableStateOf(false) }
 
+    var dragSelectStartIndex by remember(folderId) { mutableIntStateOf(-1) }
+    var initialSelectedBeforeDrag by remember(folderId) { mutableStateOf<Set<Long>>(emptySet()) }
+    var isDragSelecting by remember(folderId) { mutableStateOf(false) }
+    var dragSelectPointerOffset by remember(folderId) { mutableStateOf<Offset?>(null) }
+
     fun leaveFolderOnce() {
         if (!leftFolder) {
             leftFolder = true
@@ -233,8 +248,28 @@ fun HomeScreen(
     }
 
     val inSelectionMode = selectedIds.isNotEmpty()
+    val showSelectionUi = (inSelectionMode || isDragSelecting) && !moveMode
     BackHandler(enabled = inSelectionMode && !moveMode) { selectedIds = emptySet() }
     BackHandler(enabled = moveMode) { moveMode = false }
+
+    val rangeIndices =
+        remember(items, selectedIds) {
+            items.mapIndexedNotNull { idx, item ->
+                if (item.id in selectedIds) idx else null
+            }
+        }
+    val canSelectRange =
+        rangeIndices.size >= 2 &&
+            (rangeIndices.last() - rangeIndices.first() + 1 > rangeIndices.size)
+
+    val viewConfig = LocalViewConfiguration.current
+    val dragSelectViewConfig =
+        remember(viewConfig) {
+            object : ViewConfiguration by viewConfig {
+                override val longPressTimeoutMillis: Long = 300L
+            }
+        }
+    val activeViewConfig = if (inSelectionMode && !moveMode) dragSelectViewConfig else viewConfig
 
     // Pre-index covers and folder collages once per wallet change so drag/scroll frames avoid O(N) filtering and sorting.
     val coversByCard =
@@ -325,9 +360,102 @@ fun HomeScreen(
         edgeHoverSlot = null
     }
 
-    LaunchedEffect(dd.isActive, items.size) {
+    fun syncGridSlots(layoutInfo: LazyGridLayoutInfo = gridState.layoutInfo): Boolean {
+        val bounds = listBounds ?: return false
+        val originX = bounds.left + with(density) { 16.dp.toPx() }
+        val originY = bounds.top - layoutInfo.viewportStartOffset
+        val visible = layoutInfo.visibleItemsInfo
+        val visibleIndices = HashSet<Int>(visible.size)
+        var changed = false
+        for (itemInfo in visible) {
+            visibleIndices.add(itemInfo.index)
+            val left = originX + itemInfo.offset.x
+            val top = originY + itemInfo.offset.y
+            val rect = Rect(left, top, left + itemInfo.size.width, top + itemInfo.size.height)
+            if (dd.slotRects[itemInfo.index] != rect) {
+                dd.slotRects[itemInfo.index] = rect
+                changed = true
+            }
+        }
+        if (dd.slotRects.keys.removeAll { it !in visibleIndices }) {
+            changed = true
+        }
+        return changed
+    }
+
+    fun itemIndexAt(localOffset: Offset): Int? =
+        when (settings.displayMode) {
+            DisplayMode.GRID -> {
+                val layoutInfo = gridState.layoutInfo
+                val visibleItems = layoutInfo.visibleItemsInfo
+                if (visibleItems.isEmpty()) {
+                    null
+                } else {
+                    val contentX = localOffset.x - with(density) { 16.dp.toPx() }
+                    val contentY = localOffset.y + layoutInfo.viewportStartOffset
+                    val hit =
+                        visibleItems.firstOrNull { item ->
+                            contentX >= item.offset.x &&
+                                contentX <= item.offset.x + item.size.width &&
+                                contentY >= item.offset.y &&
+                                contentY <= item.offset.y + item.size.height
+                        } ?: visibleItems.minByOrNull { item ->
+                            val cx = item.offset.x + item.size.width / 2f
+                            val cy = item.offset.y + item.size.height / 2f
+                            val dx = contentX - cx
+                            val dy = contentY - cy
+                            dx * dx + dy * dy
+                        }
+                    hit?.index
+                }
+            }
+            DisplayMode.STACK -> {
+                stackState.indexAtY(localOffset.y)
+            }
+        }
+
+    fun applyDragSelectAt(localOffset: Offset) {
+        val startIndex = dragSelectStartIndex
+        if (startIndex == -1) return
+        val currentList = currentItemsState.value
+        if (currentList.isEmpty()) return
+        val rawIdx = itemIndexAt(localOffset) ?: return
+        val currIndex = rawIdx.coerceIn(0, currentList.lastIndex)
+        val clampedStart = startIndex.coerceIn(0, currentList.lastIndex)
+        val minIdx = min(clampedStart, currIndex)
+        val maxIdx = max(clampedStart, currIndex)
+
+        val rangeIds =
+            currentList
+                .subList(minIdx, min(maxIdx + 1, currentList.size))
+                .map { it.id }
+                .toSet()
+
+        selectedIds =
+            initialSelectedBeforeDrag.toMutableSet().apply {
+                for (id in rangeIds) {
+                    if (id in initialSelectedBeforeDrag) {
+                        remove(id)
+                    } else {
+                        add(id)
+                    }
+                }
+            }
+    }
+
+    val currentInSelectionMode = rememberUpdatedState(inSelectionMode)
+    val currentMoveMode = rememberUpdatedState(moveMode)
+    val currentSelectedIds = rememberUpdatedState(selectedIds)
+    val currentItemIndexAt = rememberUpdatedState(::itemIndexAt)
+    val currentApplyDragSelect = rememberUpdatedState(::applyDragSelectAt)
+
+    LaunchedEffect(dd.isActive, items.size, settings.displayMode) {
         if (!dd.isActive) {
-            dd.slotRects.keys.removeAll { it >= items.size }
+            if (settings.displayMode == DisplayMode.GRID) {
+                dd.slotRects.clear()
+            } else {
+                dd.slotRects.keys.removeAll { it >= items.size }
+            }
             clearDragUiState()
         }
     }
@@ -405,6 +533,16 @@ fun HomeScreen(
 
     val currentEvaluateTarget by rememberUpdatedState { evaluateTarget() }
 
+    LaunchedEffect(dd.isActive, settings.displayMode) {
+        if (!dd.isActive || settings.displayMode != DisplayMode.GRID) return@LaunchedEffect
+        // Derive grid slots directly from LazyGridLayoutInfo so animateItem() and
+        // auto-scroll never shift or freeze slot rects at stale animated bounds.
+        snapshotFlow { gridState.layoutInfo }
+            .collect {
+                if (syncGridSlots(it)) currentEvaluateTarget()
+            }
+    }
+
     LaunchedEffect(dd.draggingId) {
         if (dd.draggingId == null) return@LaunchedEffect
         snapshotFlow { Triple(dd.dragCenter, dd.overAppBar, dd.slotRects.size) }
@@ -454,17 +592,97 @@ fun HomeScreen(
     // Auto-scroll while dragging near the list edges.
     LaunchedEffect(dd.draggingId) {
         val threshold = with(density) { 72.dp.toPx() }
-        val step = with(density) { 14.dp.toPx() }
+        val maxSpeedPxPerSec = with(density) { 1600.dp.toPx() }
+        var lastFrameNanos = 0L
         while (dd.isActive) {
+            val frameNanos = withFrameNanos { it }
+            val dt =
+                if (lastFrameNanos == 0L) {
+                    0f
+                } else {
+                    ((frameNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                }
+            lastFrameNanos = frameNanos
             val bounds = listBounds
-            if (bounds != null && !dd.overAppBar) {
+            if (dt > 0f && bounds != null && !dd.overAppBar) {
                 val y = dd.dragCenter.y
-                val delta =
+                val speed =
                     when {
-                        y < bounds.top + threshold -> -step * ((bounds.top + threshold - y) / threshold).coerceIn(0.2f, 1f)
-                        y > bounds.bottom - threshold -> step * ((y - (bounds.bottom - threshold)) / threshold).coerceIn(0.2f, 1f)
-                        else -> 0f
+                        y < bounds.top + threshold -> {
+                            -maxSpeedPxPerSec * ((bounds.top + threshold - y) / threshold).coerceIn(0.25f, 1f)
+                        }
+                        y > bounds.bottom - threshold -> {
+                            maxSpeedPxPerSec *
+                                ((y - (bounds.bottom - threshold)) / threshold).coerceIn(
+                                    0.25f,
+                                    1f,
+                                )
+                        }
+                        else -> {
+                            0f
+                        }
                     }
+                val delta = speed * dt
+                if (delta != 0f) {
+                    when (settings.displayMode) {
+                        DisplayMode.GRID -> {
+                            val scrolled = gridState.scrollBy(delta)
+                            if (scrolled != 0f) {
+                                syncGridSlots(gridState.layoutInfo)
+                                currentEvaluateTarget()
+                            }
+                        }
+                        DisplayMode.STACK -> {
+                            val before = stackState.containerScrollPx
+                            stackState.applyScrollDelta(delta)
+                            val scrolled = stackState.containerScrollPx - before
+                            if (scrolled != 0f) {
+                                dd.shiftSlots(Offset(0f, -scrolled))
+                                currentEvaluateTarget()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Auto-scroll while drag-selecting near the list edges.
+    LaunchedEffect(isDragSelecting) {
+        if (!isDragSelecting) return@LaunchedEffect
+        val threshold = with(density) { 72.dp.toPx() }
+        val maxSpeedPxPerSec = with(density) { 1600.dp.toPx() }
+        var lastFrameNanos = 0L
+        while (isDragSelecting) {
+            val frameNanos = withFrameNanos { it }
+            val dt =
+                if (lastFrameNanos == 0L) {
+                    0f
+                } else {
+                    ((frameNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                }
+            lastFrameNanos = frameNanos
+            val offset = dragSelectPointerOffset
+            val bounds = listBounds
+            if (dt > 0f && offset != null && bounds != null) {
+                val y = offset.y
+                val speed =
+                    when {
+                        y < threshold -> {
+                            -maxSpeedPxPerSec * ((threshold - y) / threshold).coerceIn(0.25f, 1f)
+                        }
+                        y > bounds.height - threshold -> {
+                            maxSpeedPxPerSec *
+                                ((y - (bounds.height - threshold)) / threshold).coerceIn(
+                                    0.25f,
+                                    1f,
+                                )
+                        }
+                        else -> {
+                            0f
+                        }
+                    }
+                val delta = speed * dt
                 if (delta != 0f) {
                     val scrolled =
                         when (settings.displayMode) {
@@ -478,12 +696,10 @@ fun HomeScreen(
                             }
                         }
                     if (scrolled != 0f) {
-                        dd.shiftSlots(Offset(0f, -scrolled))
-                        currentEvaluateTarget()
+                        currentApplyDragSelect.value(offset)
                     }
                 }
             }
-            delay(16)
         }
     }
 
@@ -690,7 +906,7 @@ fun HomeScreen(
                             modifier = barModifier,
                         )
                     }
-                    inSelectionMode -> {
+                    showSelectionUi -> {
                         TopAppBar(
                             navigationIcon = {
                                 TooltipIconButton(
@@ -707,6 +923,24 @@ fun HomeScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                            },
+                            actions = {
+                                if (canSelectRange) {
+                                    TooltipIconButton(
+                                        onClick = {
+                                            val minIdx = rangeIndices.first()
+                                            val maxIdx = rangeIndices.last()
+                                            val rangeIds = items.subList(minIdx, maxIdx + 1).map { it.id }.toSet()
+                                            selectedIds = selectedIds + rangeIds
+                                        },
+                                        tooltip = stringResource(R.string.selection_select_range),
+                                    ) {
+                                        Icon(
+                                            imageVector = playlist_add_check,
+                                            contentDescription = stringResource(R.string.selection_select_range),
+                                        )
+                                    }
+                                }
                             },
                             modifier = barModifier,
                         )
@@ -815,7 +1049,7 @@ fun HomeScreen(
             floatingActionButton = {
                 when {
                     moveMode -> {}
-                    inSelectionMode -> {
+                    showSelectionUi -> {
                         SelectionToolbar(
                             showDissolve = folderId == null && allSelectedFolders,
                             showMove = canMoveToFolder,
@@ -853,6 +1087,44 @@ fun HomeScreen(
                     Modifier
                         .fillMaxSize()
                         .onGloballyPositioned { listBounds = it.boundsInWindow() }
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                if (!currentInSelectionMode.value || currentMoveMode.value) return@awaitEachGesture
+                                val drag = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                                if (!currentInSelectionMode.value || currentMoveMode.value) return@awaitEachGesture
+                                val startIndex = currentItemIndexAt.value(drag.position) ?: return@awaitEachGesture
+                                val startList = currentItemsState.value
+                                if (startIndex !in startList.indices) return@awaitEachGesture
+
+                                hapticTick(haptics)
+                                dragSelectStartIndex = startIndex
+                                initialSelectedBeforeDrag = currentSelectedIds.value
+                                isDragSelecting = true
+                                dragSelectPointerOffset = drag.position
+                                currentApplyDragSelect.value(drag.position)
+
+                                try {
+                                    while (true) {
+                                        // Consume in Initial pass so inner clickables and scrollables cancel.
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        val change = event.changes.firstOrNull { it.id == drag.id }
+                                        if (change == null || !change.pressed) {
+                                            change?.consume()
+                                            break
+                                        }
+                                        dragSelectPointerOffset = change.position
+                                        currentApplyDragSelect.value(change.position)
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                } finally {
+                                    dragSelectStartIndex = -1
+                                    initialSelectedBeforeDrag = emptySet()
+                                    isDragSelecting = false
+                                    dragSelectPointerOffset = null
+                                }
+                            }
+                        }
                 val data = wallet
                 // An empty scrollable list still occupies this box and wins hit testing,
                 // which would swallow taps on the empty-state buttons underneath it.
@@ -881,178 +1153,190 @@ fun HomeScreen(
                         }
                     }
                 } else if (data != null && shownItems.isNotEmpty()) {
-                    when (settings.displayMode) {
-                        DisplayMode.GRID -> {
-                            LazyVerticalGrid(
-                                columns = GridCells.Fixed(liveGridColumns),
-                                state = gridState,
-                                contentPadding = contentPadding,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier =
-                                    listModifier.pointerInput(isLandscape, maxGridColumns) {
-                                        awaitEachGesture {
-                                            var zoomAccum = 1f
-                                            var prevSpan = 0f
-                                            var pinching = false
-                                            while (true) {
-                                                val event = awaitPointerEvent(PointerEventPass.Initial)
-                                                val pressed = event.changes.filter { it.pressed }
-                                                if (pressed.isEmpty()) break
-                                                if (pressed.size >= 2) {
-                                                    val p1 = pressed[0].position
-                                                    val p2 = pressed[1].position
-                                                    val span = hypot(p1.x - p2.x, p1.y - p2.y)
-                                                    if (!pinching) {
-                                                        if (span > 0f) {
-                                                            pinching = true
-                                                            prevSpan = span
-                                                            zoomAccum = 1f
-                                                        }
-                                                    } else if (prevSpan > 0f && span > 0f) {
-                                                        val factor = span / prevSpan
-                                                        prevSpan = span
-                                                        zoomAccum *= factor
-                                                        if (zoomAccum <= 0.80f) {
-                                                            val next = (liveGridColumns + 1).coerceIn(MIN_GRID_COLUMNS, maxGridColumns)
-                                                            if (next != liveGridColumns) {
-                                                                liveGridColumns = next
-                                                                hapticTick(haptics)
-                                                                scope.launch { container.settings.setGridColumns(isLandscape, next) }
-                                                            }
-                                                            zoomAccum = 1f
-                                                        } else if (zoomAccum >= 1.25f) {
-                                                            val next = (liveGridColumns - 1).coerceIn(MIN_GRID_COLUMNS, maxGridColumns)
-                                                            if (next != liveGridColumns) {
-                                                                liveGridColumns = next
-                                                                hapticTick(haptics)
-                                                                scope.launch { container.settings.setGridColumns(isLandscape, next) }
-                                                            }
-                                                            zoomAccum = 1f
-                                                        }
+                    CompositionLocalProvider(LocalViewConfiguration provides activeViewConfig) {
+                        when (settings.displayMode) {
+                            DisplayMode.GRID -> {
+                                LazyVerticalGrid(
+                                    columns = GridCells.Fixed(liveGridColumns),
+                                    state = gridState,
+                                    contentPadding = contentPadding,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier =
+                                        listModifier.pointerInput(isLandscape, maxGridColumns) {
+                                            awaitEachGesture {
+                                                var zoomAccum = 1f
+                                                var prevSpan = 0f
+                                                var pinching = false
+                                                while (true) {
+                                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                    if (dd.isActive || isDragSelecting) {
+                                                        pinching = false
+                                                        prevSpan = 0f
+                                                        zoomAccum = 1f
+                                                        if (event.changes.none { it.pressed }) break
+                                                        continue
                                                     }
-                                                    // Consume two-finger events so the grid does not scroll or start a drag mid-pinch.
-                                                    pressed.forEach { it.consume() }
-                                                } else if (pinching) {
-                                                    pinching = false
-                                                    prevSpan = 0f
-                                                    zoomAccum = 1f
+                                                    val pressed = event.changes.filter { it.pressed }
+                                                    if (pressed.isEmpty()) break
+                                                    if (pressed.size >= 2) {
+                                                        val p1 = pressed[0].position
+                                                        val p2 = pressed[1].position
+                                                        val span = hypot(p1.x - p2.x, p1.y - p2.y)
+                                                        if (!pinching) {
+                                                            if (span > 0f) {
+                                                                pinching = true
+                                                                prevSpan = span
+                                                                zoomAccum = 1f
+                                                            }
+                                                        } else if (prevSpan > 0f && span > 0f) {
+                                                            val factor = span / prevSpan
+                                                            prevSpan = span
+                                                            zoomAccum *= factor
+                                                            if (zoomAccum <= 0.80f) {
+                                                                val next = (liveGridColumns + 1).coerceIn(MIN_GRID_COLUMNS, maxGridColumns)
+                                                                if (next != liveGridColumns) {
+                                                                    liveGridColumns = next
+                                                                    hapticTick(haptics)
+                                                                    scope.launch { container.settings.setGridColumns(isLandscape, next) }
+                                                                }
+                                                                zoomAccum = 1f
+                                                            } else if (zoomAccum >= 1.25f) {
+                                                                val next = (liveGridColumns - 1).coerceIn(MIN_GRID_COLUMNS, maxGridColumns)
+                                                                if (next != liveGridColumns) {
+                                                                    liveGridColumns = next
+                                                                    hapticTick(haptics)
+                                                                    scope.launch { container.settings.setGridColumns(isLandscape, next) }
+                                                                }
+                                                                zoomAccum = 1f
+                                                            }
+                                                        }
+                                                        // Consume two-finger events so the grid does not scroll or start a drag mid-pinch.
+                                                        pressed.forEach { it.consume() }
+                                                    } else if (pinching) {
+                                                        pinching = false
+                                                        prevSpan = 0f
+                                                        zoomAccum = 1f
+                                                    }
+                                                }
+                                            }
+                                        },
+                                    content = {
+                                        itemsIndexed(shownItems, key = { _, item -> item.id }) { index, item ->
+                                            val meta = if (item.isFolder) folderMeta[item.id] else null
+                                            Box(
+                                                modifier = Modifier.animateItem().fillMaxWidth(),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Box(
+                                                    modifier =
+                                                        if (liveGridColumns == 1) {
+                                                            Modifier.widthIn(max = 640.dp).fillMaxWidth()
+                                                        } else {
+                                                            Modifier.fillMaxWidth()
+                                                        },
+                                                ) {
+                                                    TileItem(
+                                                        item = item,
+                                                        slotIndex = index,
+                                                        trackSlots = false,
+                                                        maxSlotHeightPx = null,
+                                                        cover = if (item.isFolder) null else coversByCard[item.id],
+                                                        folderCards = meta?.second.orEmpty(),
+                                                        folderCardCount = if (item.isFolder) meta?.first ?: 0 else null,
+                                                        photoFiles = container.wallet.photos,
+                                                        dd = dd,
+                                                        highlighted = folderTargetId == item.id && dd.draggingId != item.id,
+                                                        cardNamesMode = settings.cardNamesMode,
+                                                        topName = false,
+                                                        selectionMode = showSelectionUi,
+                                                        selected = !moveMode && item.id in selectedIds,
+                                                        dragEnabled = !inSelectionMode && !moveMode && !isDragSelecting,
+                                                        onClick = {
+                                                            when {
+                                                                moveMode -> {
+                                                                    moveSelectedTo(item.id)
+                                                                }
+                                                                inSelectionMode -> {
+                                                                    selectedIds =
+                                                                        if (item.id in selectedIds) {
+                                                                            selectedIds - item.id
+                                                                        } else {
+                                                                            selectedIds + item.id
+                                                                        }
+                                                                }
+                                                                item.isFolder -> {
+                                                                    onOpenFolder(item.id)
+                                                                }
+                                                                else -> {
+                                                                    onOpenCard(item.id)
+                                                                }
+                                                            }
+                                                        },
+                                                        onDragStarted = {
+                                                            syncGridSlots(gridState.layoutInfo)
+                                                            previewIndex =
+                                                                currentItemsState.value
+                                                                    .indexOfFirst { it.id == item.id }
+                                                                    .takeIf { it >= 0 }
+                                                            hapticTick(haptics)
+                                                        },
+                                                        onDrop = { handleDrop(it) },
+                                                        onCancel = { clearDragUiState() },
+                                                    )
                                                 }
                                             }
                                         }
                                     },
-                                content = {
-                                    itemsIndexed(shownItems, key = { _, item -> item.id }) { index, item ->
-                                        val meta = if (item.isFolder) folderMeta[item.id] else null
-                                        Box(
-                                            modifier = Modifier.animateItem().fillMaxWidth(),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Box(
-                                                modifier =
-                                                    if (liveGridColumns == 1) {
-                                                        Modifier.widthIn(max = 640.dp).fillMaxWidth()
+                                )
+                            }
+                            DisplayMode.STACK -> {
+                                StackDeck(
+                                    items = shownItems,
+                                    stackState = stackState,
+                                    dd = dd,
+                                    coversByCard = coversByCard,
+                                    folderMeta = folderMeta,
+                                    photoFiles = container.wallet.photos,
+                                    folderTargetId = folderTargetId,
+                                    cardNamesMode = settings.cardNamesMode,
+                                    selectionMode = showSelectionUi,
+                                    selectedIds = if (moveMode) emptySet() else selectedIds,
+                                    dragEnabled = !inSelectionMode && !moveMode && !isDragSelecting,
+                                    scrollEnabled = !dd.isActive && !isDragSelecting && shownItems.size > 1,
+                                    onItemClick = { item ->
+                                        when {
+                                            moveMode -> {
+                                                moveSelectedTo(item.id)
+                                            }
+                                            inSelectionMode -> {
+                                                selectedIds =
+                                                    if (item.id in selectedIds) {
+                                                        selectedIds - item.id
                                                     } else {
-                                                        Modifier.fillMaxWidth()
-                                                    },
-                                            ) {
-                                                TileItem(
-                                                    item = item,
-                                                    slotIndex = index,
-                                                    maxSlotHeightPx = null,
-                                                    cover = if (item.isFolder) null else coversByCard[item.id],
-                                                    folderCards = meta?.second.orEmpty(),
-                                                    folderCardCount = if (item.isFolder) meta?.first ?: 0 else null,
-                                                    photoFiles = container.wallet.photos,
-                                                    dd = dd,
-                                                    highlighted = folderTargetId == item.id && dd.draggingId != item.id,
-                                                    cardNamesMode = settings.cardNamesMode,
-                                                    topName = false,
-                                                    selectionMode = inSelectionMode && !moveMode,
-                                                    selected = !moveMode && item.id in selectedIds,
-                                                    dragEnabled = !inSelectionMode && !moveMode,
-                                                    onClick = {
-                                                        when {
-                                                            moveMode -> {
-                                                                moveSelectedTo(item.id)
-                                                            }
-                                                            inSelectionMode -> {
-                                                                selectedIds =
-                                                                    if (item.id in selectedIds) {
-                                                                        selectedIds - item.id
-                                                                    } else {
-                                                                        selectedIds + item.id
-                                                                    }
-                                                            }
-                                                            item.isFolder -> {
-                                                                onOpenFolder(item.id)
-                                                            }
-                                                            else -> {
-                                                                onOpenCard(item.id)
-                                                            }
-                                                        }
-                                                    },
-                                                    onDragStarted = {
-                                                        previewIndex =
-                                                            currentItemsState.value
-                                                                .indexOfFirst { it.id == item.id }
-                                                                .takeIf { it >= 0 }
-                                                        hapticTick(haptics)
-                                                    },
-                                                    onDrop = { handleDrop(it) },
-                                                    onCancel = { clearDragUiState() },
-                                                )
+                                                        selectedIds + item.id
+                                                    }
+                                            }
+                                            item.isFolder -> {
+                                                onOpenFolder(item.id)
+                                            }
+                                            else -> {
+                                                onOpenCard(item.id)
                                             }
                                         }
-                                    }
-                                },
-                            )
-                        }
-                        DisplayMode.STACK -> {
-                            StackDeck(
-                                items = shownItems,
-                                stackState = stackState,
-                                dd = dd,
-                                coversByCard = coversByCard,
-                                folderMeta = folderMeta,
-                                photoFiles = container.wallet.photos,
-                                folderTargetId = folderTargetId,
-                                cardNamesMode = settings.cardNamesMode,
-                                selectionMode = inSelectionMode && !moveMode,
-                                selectedIds = if (moveMode) emptySet() else selectedIds,
-                                dragEnabled = !inSelectionMode && !moveMode,
-                                onItemClick = { item ->
-                                    when {
-                                        moveMode -> {
-                                            moveSelectedTo(item.id)
-                                        }
-                                        inSelectionMode -> {
-                                            selectedIds =
-                                                if (item.id in selectedIds) {
-                                                    selectedIds - item.id
-                                                } else {
-                                                    selectedIds + item.id
-                                                }
-                                        }
-                                        item.isFolder -> {
-                                            onOpenFolder(item.id)
-                                        }
-                                        else -> {
-                                            onOpenCard(item.id)
-                                        }
-                                    }
-                                },
-                                onDragStarted = { item ->
-                                    previewIndex =
-                                        currentItemsState.value
-                                            .indexOfFirst { it.id == item.id }
-                                            .takeIf { it >= 0 }
-                                    hapticTick(haptics)
-                                },
-                                onDrop = { handleDrop(it) },
-                                onCancel = { clearDragUiState() },
-                                modifier = listModifier,
-                            )
+                                    },
+                                    onDragStarted = { item ->
+                                        previewIndex =
+                                            currentItemsState.value
+                                                .indexOfFirst { it.id == item.id }
+                                                .takeIf { it >= 0 }
+                                        hapticTick(haptics)
+                                    },
+                                    onDrop = { handleDrop(it) },
+                                    onCancel = { clearDragUiState() },
+                                    modifier = listModifier,
+                                )
+                            }
                         }
                     }
                 }
@@ -1176,18 +1460,42 @@ private class StackDeckState {
     var containerScrollPx by mutableFloatStateOf(0f)
         private set
     private var maxContainerScrollPx = 0f
+    private var topPadPx = 0f
+    private var cardHeightPx = 300f
+    private var bandHeightPx = 100f
 
     fun updateGeometry(
         count: Int,
         step: Float,
         maxScroll: Float,
+        topPad: Float,
+        cardHeight: Float,
+        bandHeight: Float,
     ) {
         itemCount = count
         stepPx = step.coerceAtLeast(1f)
         maxContainerScrollPx = maxScroll.coerceAtLeast(0f)
+        topPadPx = topPad
+        cardHeightPx = cardHeight.coerceAtLeast(1f)
+        bandHeightPx = bandHeight.coerceAtLeast(1f)
         val maxProg = (count - 1).coerceAtLeast(0).toFloat()
         if (progress > maxProg) progress = maxProg
         containerScrollPx = computeContainerScroll(progress, count, maxContainerScrollPx)
+    }
+
+    fun indexAtY(localY: Float): Int? {
+        if (itemCount <= 0) return null
+        var curY = topPadPx - containerScrollPx
+        for (index in 0 until itemCount) {
+            val weight = (1f - abs(progress - index)).coerceIn(0f, 1f)
+            val slotH = if (index == itemCount - 1) cardHeightPx else bandHeightPx + weight * (cardHeightPx - bandHeightPx)
+            val bottom = curY + slotH
+            if (localY <= bottom || index == itemCount - 1) {
+                return index
+            }
+            curY = bottom
+        }
+        return itemCount - 1
     }
 
     fun applyScrollDelta(deltaPx: Float): Float {
@@ -1229,6 +1537,7 @@ private fun StackDeck(
     selectionMode: Boolean,
     selectedIds: Set<Long>,
     dragEnabled: Boolean,
+    scrollEnabled: Boolean,
     onItemClick: (Card) -> Unit,
     onDragStarted: (Card) -> Unit,
     onDrop: (DragResult<Long>) -> Unit,
@@ -1280,7 +1589,7 @@ private fun StackDeck(
                     state = scrollableState,
                     orientation = Orientation.Vertical,
                     reverseDirection = true,
-                    enabled = !dd.isActive && items.size > 1,
+                    enabled = scrollEnabled,
                     flingBehavior = flingBehavior,
                 ),
     ) {
@@ -1298,7 +1607,7 @@ private fun StackDeck(
         val maxScroll = (totalH - viewportH).coerceAtLeast(0f)
 
         SideEffect {
-            stackState.updateGeometry(items.size, stepPx, maxScroll)
+            stackState.updateGeometry(items.size, stepPx, maxScroll, topPadPx, cardH, bandPx)
         }
 
         val prog = stackState.progress
@@ -1503,6 +1812,7 @@ internal fun moveToIndex(
 private fun TileItem(
     item: Card,
     slotIndex: Int,
+    trackSlots: Boolean = true,
     maxSlotHeightPx: Float?,
     cover: Photo?,
     folderCards: List<FolderCardPreview>,
@@ -1544,6 +1854,7 @@ private fun TileItem(
                     id = item.id,
                     slotIndex = slotIndex,
                     freezeSlotsWhileActive = true,
+                    trackSlots = trackSlots,
                     maxSlotHeightPx = maxSlotHeightPx,
                     enabled = dragEnabled,
                     onDragStarted = onDragStarted,

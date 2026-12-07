@@ -47,6 +47,7 @@
     <string name="selection_delete_title">Delete selected</string>
     <string name="selection_delete_message">Delete %d selected items?</string>
     <string name="selection_delete_with_folders_message">Delete %d selected items? Folders will be deleted together with their cards.</string>
+    <string name="selection_select_range">Select range</string>
     <string name="create_folder_title">Create folder</string>
     <string name="create_folder_confirm">Create</string>
     <string name="move_to_folder_title">Move to folder</string>
