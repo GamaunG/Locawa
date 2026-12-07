@@ -61,6 +61,7 @@ data class AppSettings(
     val gridColumnsLandscape: Int = DEFAULT_GRID_COLUMNS_LANDSCAPE,
     val displayMode: DisplayMode = DisplayMode.GRID,
     val cardNamesMode: CardNamesMode = CardNamesMode.ALL,
+    val keepPhotoOriginals: Boolean = true,
 )
 
 /** Backup-friendly mirror of [AppSettings]. */
@@ -78,6 +79,7 @@ data class SettingsJson(
     val gridColumnsLandscape: Int = DEFAULT_GRID_COLUMNS_LANDSCAPE,
     val displayMode: DisplayMode = DisplayMode.GRID,
     val cardNamesMode: CardNamesMode = CardNamesMode.ALL,
+    val keepPhotoOriginals: Boolean = true,
 )
 
 private val Context.prefs: DataStore<Preferences> by preferencesDataStore("settings")
@@ -104,6 +106,7 @@ class SettingsStore(
             val gridColumnsLandscape = intPreferencesKey("gridColumnsLandscape")
             val displayMode = stringPreferencesKey("displayMode")
             val cardNamesMode = stringPreferencesKey("cardNamesMode")
+            val keepPhotoOriginals = booleanPreferencesKey("keepPhotoOriginals")
         }
 
     private fun Preferences.toSettings(): AppSettings {
@@ -125,6 +128,7 @@ class SettingsStore(
                     .coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS_LANDSCAPE),
             displayMode = enumOr(this[keys.displayMode], d.displayMode),
             cardNamesMode = enumOr(this[keys.cardNamesMode], d.cardNamesMode),
+            keepPhotoOriginals = this[keys.keepPhotoOriginals] ?: d.keepPhotoOriginals,
         )
     }
 
@@ -170,6 +174,8 @@ class SettingsStore(
 
     suspend fun setCardNamesMode(v: CardNamesMode) = context.prefs.edit { it[keys.cardNamesMode] = v.name }
 
+    suspend fun setKeepPhotoOriginals(v: Boolean) = context.prefs.edit { it[keys.keepPhotoOriginals] = v }
+
     fun toJson(s: AppSettings): JsonObject =
         json
             .encodeToJsonElement(
@@ -187,6 +193,7 @@ class SettingsStore(
                     s.gridColumnsLandscape,
                     s.displayMode,
                     s.cardNamesMode,
+                    s.keepPhotoOriginals,
                 ),
             ).jsonObject
 
@@ -207,6 +214,7 @@ class SettingsStore(
             it[keys.gridColumnsLandscape] = s.gridColumnsLandscape.coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS_LANDSCAPE)
             it[keys.displayMode] = s.displayMode.name
             it[keys.cardNamesMode] = s.cardNamesMode.name
+            it[keys.keepPhotoOriginals] = s.keepPhotoOriginals
         }
     }
 

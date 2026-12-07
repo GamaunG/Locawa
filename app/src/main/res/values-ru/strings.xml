@@ -127,7 +127,6 @@
     <string name="editor_blur_edges">Растяжение краёв</string>
     <string name="editor_blur_strength">Сила размытия</string>
     <string name="editor_quality">Качество изображения</string>
-    <string name="editor_estimated_size">Примерный размер %s</string>
     <string name="editor_codes_found">Найденные на фото коды</string>
     <string name="editor_no_codes">На фото коды не найдены</string>
     <string name="editor_save">Сохранить</string>
@@ -137,6 +136,9 @@
     <string name="editor_save_title">Сохранить фото</string>
     <string name="editor_discard">Отменить изменения</string>
     <string name="editor_discard_message">Изменения этого фото не будут сохранены.</string>
+    <string name="editor_save_options">Параметры сохранения</string>
+    <string name="editor_keep_original">Сохранять оригинал фото</string>
+    <string name="editor_keep_original_desc">Позволяет позже изменить рамку и фон</string>
 
     <!-- Settings -->
     <string name="settings_title">Настройки</string>
@@ -183,6 +185,14 @@
     <string name="backup_failed">Операция не выполнена</string>
     <string name="backup_invalid">Этот архив не поддерживается</string>
     <string name="backup_newer_schema">Архив создан более новой версией приложения</string>
+    <string name="settings_clear_originals">Удалить оригиналы фото</string>
+    <string name="settings_clear_originals_desc">Освободить %s, занятые оригиналами</string>
+    <string name="settings_clear_originals_empty">Нет сохранённых оригиналов фото</string>
+    <string name="clear_originals_title">Удалить оригиналы фото</string>
+    <string name="clear_originals_empty_message">Нет сохранённых оригиналов фото.</string>
+    <string name="clear_originals_button">Удалить</string>
+    <string name="clear_originals_done">Освобождено %s</string>
+    <string name="clear_originals_size_label">Размер</string>
 
     <!-- About -->
     <string name="about_title">О приложении</string>

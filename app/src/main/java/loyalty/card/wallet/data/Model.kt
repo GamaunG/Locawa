@@ -108,8 +108,8 @@ data class Photo(
     val cardId: Long,
     /** Baked (background included) JPEG shown everywhere. */
     val file: String,
-    /** Compressed original used by the editor. */
-    val original: String,
+    /** Compressed original used by the editor; null when omitted or cleared. */
+    val original: String? = null,
     val edit: PhotoEdit = PhotoEdit(),
     val sortIndex: Int = 0,
     val createdAt: Long = 0L,
@@ -138,7 +138,7 @@ data class WalletData(
     /** First photo in display order; the cover survives deletions of earlier photos. */
     fun coverOf(cardId: Long): Photo? = photosOf(cardId).firstOrNull()
 
-    fun photoFileNames(): Set<String> = photos.flatMap { listOf(it.file, it.original) }.toSet()
+    fun photoFileNames(): Set<String> = photos.flatMap { listOfNotNull(it.file, it.original) }.toSet()
 
     /** Removes orphaned records so a damaged file can never break the whole wallet. */
     fun sanitized(): WalletData {
@@ -147,7 +147,10 @@ data class WalletData(
         val photoIds = photos.map { it.id }.toSet()
         val validCards = cards.filter { it.isFolder || it.folderId == null || it.folderId in folderIds }
         val validCodes = codes.filter { it.cardId in cardIds && (it.photoId == null || it.photoId in photoIds) }
-        val validPhotos = photos.filter { it.cardId in cardIds }
+        val validPhotos =
+            photos
+                .filter { it.cardId in cardIds }
+                .map { it.copy(original = it.original?.takeIf(String::isNotBlank)) }
         return copy(
             cards = validCards,
             codes = validCodes,

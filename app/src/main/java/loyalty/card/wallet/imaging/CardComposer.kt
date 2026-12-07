@@ -18,11 +18,27 @@ object CardComposer {
     const val OUTPUT_WIDTH = 1920
     val OUTPUT_HEIGHT = (OUTPUT_WIDTH / CARD_RATIO).roundToInt()
     const val ORIGINAL_MAX_EDGE = 2048
+    const val ORIGINAL_QUALITY = 85
     const val SCAN_MAX_EDGE = 1200
     const val PREVIEW_MAX_EDGE = 960
+    const val AUTO_FILL_MAX_RATIO_DELTA = 1.10f
 
-    private const val AUTO_FILL_MAX_RATIO_DELTA = 1.10f
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+
+    /** True when the baked card already holds the full uncropped image without added background. */
+    fun isRedundantOriginal(
+        srcWidth: Int,
+        srcHeight: Int,
+        edit: PhotoEdit,
+    ): Boolean {
+        if (edit.crop.isNotEmpty()) return false
+        if (edit.quad.isNotEmpty() && !isDefaultQuad(edit.quad)) return false
+        if (edit.background.type != BackgroundType.AUTO) return false
+        val cardRatio = srcWidth.coerceAtLeast(1).toFloat() / srcHeight.coerceAtLeast(1).toFloat()
+        val targetRatio = OUTPUT_WIDTH.toFloat() / OUTPUT_HEIGHT.toFloat()
+        val ratioDelta = maxOf(cardRatio / targetRatio, targetRatio / cardRatio)
+        return ratioDelta <= AUTO_FILL_MAX_RATIO_DELTA
+    }
 
     /** Perspective-corrects and crops [src] according to [edit]; result long edge is at most [maxEdge]. */
     fun correct(

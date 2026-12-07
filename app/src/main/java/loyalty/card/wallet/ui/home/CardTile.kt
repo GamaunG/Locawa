@@ -100,7 +100,9 @@ fun CardTile(
     onSelectionClick: (() -> Unit)? = null,
 ) {
     val showFolderBar = card.isFolder && namesMode != CardNamesMode.NONE
-    val showPhotoOverlay = !card.isFolder && cover != null && card.name.isNotBlank() && namesMode == CardNamesMode.ALL
+    val showCountPill = countText != null
+    val showPhotoOverlay = !card.isFolder && cover != null && ((card.name.isNotBlank() && namesMode == CardNamesMode.ALL) || showCountPill)
+    val showFallbackPillOverlay = !card.isFolder && cover == null && showCountPill
     val showGeneratedName = namesMode != CardNamesMode.NONE
 
     Surface(
@@ -140,7 +142,7 @@ fun CardTile(
                     )
                 }
             }
-            if (showFolderBar || showPhotoOverlay) {
+            if (showFolderBar || showPhotoOverlay || showFallbackPillOverlay) {
                 val horizPad = (12f * scale).dp
                 val vertPad = (10f * scale).dp
                 val startPad = if (selectionMode && topName) selectionNameStartPad(scale) else horizPad
@@ -246,8 +248,14 @@ fun CardTile(
                             .padding(start = startPad, end = horizPad, top = vertPad, bottom = vertPad),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val shownName =
+                        if (card.isFolder || (cover != null && namesMode == CardNamesMode.ALL)) {
+                            card.name
+                        } else {
+                            ""
+                        }
                     Text(
-                        text = card.name,
+                        text = shownName,
                         style = nameStyle,
                         color = Color.White,
                         maxLines = maxNameLines,

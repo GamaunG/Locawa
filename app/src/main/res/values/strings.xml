@@ -123,7 +123,6 @@
     <string name="editor_blur_edges">Edge stretch</string>
     <string name="editor_blur_strength">Blur strength</string>
     <string name="editor_quality">Image quality</string>
-    <string name="editor_estimated_size">Estimated size %s</string>
     <string name="editor_codes_found">Codes found on the photo</string>
     <string name="editor_no_codes">No codes found on the photo</string>
     <string name="editor_save">Save</string>
@@ -133,6 +132,9 @@
     <string name="editor_save_title">Save photo</string>
     <string name="editor_discard">Discard changes</string>
     <string name="editor_discard_message">Your changes to this photo will be lost.</string>
+    <string name="editor_save_options">Save options</string>
+    <string name="editor_keep_original">Keep original photo</string>
+    <string name="editor_keep_original_desc">Allows editing framing and background later</string>
 
     <!-- Settings -->
     <string name="settings_title">Settings</string>
@@ -179,6 +181,14 @@
     <string name="backup_failed">Operation failed</string>
     <string name="backup_invalid">This archive is not supported</string>
     <string name="backup_newer_schema">The archive was created by a newer version of the application</string>
+    <string name="settings_clear_originals">Clear photo originals</string>
+    <string name="settings_clear_originals_desc">Free up %s used by editable originals</string>
+    <string name="settings_clear_originals_empty">No saved photo originals</string>
+    <string name="clear_originals_title">Clear photo originals</string>
+    <string name="clear_originals_empty_message">There are no saved photo originals to clear.</string>
+    <string name="clear_originals_button">Clear</string>
+    <string name="clear_originals_done">Cleared %s</string>
+    <string name="clear_originals_size_label">Size</string>
 
     <!-- About -->
     <string name="about_title">About</string>

@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -38,6 +39,7 @@ import loyalty.card.wallet.data.Backup
 import loyalty.card.wallet.data.CardNamesMode
 import loyalty.card.wallet.data.ShortcutTarget
 import loyalty.card.wallet.data.WalletData
+import loyalty.card.wallet.imaging.BitmapIo
 import loyalty.card.wallet.ui.components.AppSelectField
 import loyalty.card.wallet.ui.components.AppSnackbarHost
 import loyalty.card.wallet.ui.components.ColorSwatchPicker
@@ -52,6 +54,7 @@ import loyalty.card.wallet.ui.components.SettingToggleRow
 import loyalty.card.wallet.ui.components.TooltipIconButton
 import loyalty.card.wallet.ui.icons.arrow_back
 import loyalty.card.wallet.ui.icons.brightness_6
+import loyalty.card.wallet.ui.icons.delete
 import loyalty.card.wallet.ui.icons.download
 import loyalty.card.wallet.ui.icons.grid_view
 import loyalty.card.wallet.ui.icons.info
@@ -75,7 +78,28 @@ fun SettingsScreen(
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     var showExport by remember { mutableStateOf(false) }
+    var showClearOriginals by remember { mutableStateOf(false) }
     var pendingImport by remember { mutableStateOf<Pair<File, Backup.ArchiveInfo>?>(null) }
+
+    val originalBytesByCard by produceState(initialValue = emptyMap<Long, Long>(), wallet) {
+        val data = wallet ?: return@produceState
+        value =
+            withContext(Dispatchers.IO) {
+                data.photos
+                    .filter { !it.original.isNullOrBlank() }
+                    .groupBy { it.cardId }
+                    .mapValues { (_, list) ->
+                        list.sumOf { p ->
+                            p.original?.let { name ->
+                                container.wallet.photos
+                                    .file(name)
+                                    .let { if (it.exists()) it.length() else 0L }
+                            } ?: 0L
+                        }
+                    }.filterValues { it > 0L }
+            }
+    }
+    val totalOriginalBytes = remember(originalBytesByCard) { originalBytesByCard.values.sum() }
 
     val importLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -268,6 +292,17 @@ fun SettingsScreen(
                     icon = download,
                     onClick = { importLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
                 )
+                SettingActionRow(
+                    title = stringResource(R.string.settings_clear_originals),
+                    desc =
+                        if (totalOriginalBytes > 0L) {
+                            stringResource(R.string.settings_clear_originals_desc, BitmapIo.formatSize(totalOriginalBytes))
+                        } else {
+                            stringResource(R.string.settings_clear_originals_empty)
+                        },
+                    icon = delete,
+                    onClick = { showClearOriginals = true },
+                )
             }
 
             SectionHeader(title = stringResource(R.string.settings_about), icon = info)
@@ -294,6 +329,20 @@ fun SettingsScreen(
             onError = {
                 showExport = false
                 scope.launch { snackbar.showSnackbar(context.getString(R.string.backup_failed)) }
+            },
+        )
+    }
+    if (showClearOriginals) {
+        ClearOriginalsDialog(
+            container = container,
+            data = wallet ?: WalletData(),
+            originalBytesByCard = originalBytesByCard,
+            onDismiss = { showClearOriginals = false },
+            onCleared = { freedBytes ->
+                showClearOriginals = false
+                scope.launch {
+                    snackbar.showSnackbar(context.getString(R.string.clear_originals_done, BitmapIo.formatSize(freedBytes)))
+                }
             },
         )
     }

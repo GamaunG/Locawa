@@ -7,9 +7,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,7 +41,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -53,6 +53,7 @@ import loyalty.card.wallet.data.CardNamesMode
 import loyalty.card.wallet.data.Photo
 import loyalty.card.wallet.data.PhotoFiles
 import loyalty.card.wallet.data.WalletData
+import loyalty.card.wallet.imaging.BitmapIo
 import loyalty.card.wallet.ui.components.AppDialog
 import loyalty.card.wallet.ui.components.DialogButton
 import loyalty.card.wallet.ui.components.TooltipIconButton
@@ -120,6 +121,7 @@ fun ExportDialog(
                                             settings.gridColumnsLandscape,
                                             settings.displayMode,
                                             settings.cardNamesMode,
+                                            settings.keepPhotoOriginals,
                                         ),
                                     data = container.wallet.awaitLoaded(),
                                     photoFiles = container.wallet.photos,
@@ -138,7 +140,7 @@ fun ExportDialog(
             }
         }
 
-    BackupPickerDialog(
+    CardGridPickerDialog(
         title = stringResource(R.string.backup_export_title),
         confirmText = stringResource(R.string.backup_export_button),
         showSettingsOption = true,
@@ -195,7 +197,7 @@ fun ImportDialog(
         onDispose { cleanup() }
     }
 
-    BackupPickerDialog(
+    CardGridPickerDialog(
         title = stringResource(R.string.backup_import_title),
         confirmText = stringResource(R.string.backup_import_button),
         showSettingsOption = info.hasSettings && !info.unsupportedSchema,
@@ -216,7 +218,7 @@ fun ImportDialog(
         onConfirm = {
             if (info.unsupportedSchema) {
                 onNewerSchema()
-                return@BackupPickerDialog
+                return@CardGridPickerDialog
             }
             // Keep a folder only when at least two of its cards are imported;
             // a single selected card becomes a standalone root card.
@@ -252,10 +254,93 @@ fun ImportDialog(
     )
 }
 
+/** Dialog for clearing saved photo originals from selected cards while keeping the baked cards. */
 @Composable
-private fun BackupPickerDialog(
+fun ClearOriginalsDialog(
+    container: AppContainer,
+    data: WalletData,
+    originalBytesByCard: Map<Long, Long>,
+    onDismiss: () -> Unit,
+    onCleared: (Long) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val filteredCards =
+        remember(data.cards, originalBytesByCard) {
+            val leafCards = data.cards.filter { !it.isFolder && (originalBytesByCard[it.id] ?: 0L) > 0L }
+            val activeFolderIds = leafCards.mapNotNull { it.folderId }.toSet()
+            val folders = data.cards.filter { it.isFolder && it.id in activeFolderIds }
+            folders + leafCards
+        }
+    val coversByCard =
+        remember(data.photos) {
+            data.photos
+                .groupBy { it.cardId }
+                .mapValues { (_, list) -> list.minByOrNull { it.sortIndex } }
+        }
+    val totalBytes = remember(originalBytesByCard) { originalBytesByCard.values.sum() }
+    var selected by remember(filteredCards) { mutableStateOf<Set<Long>>(emptySet()) }
+    var busy by remember { mutableStateOf(false) }
+
+    val selectedBytes =
+        remember(selected, originalBytesByCard) {
+            selected.sumOf { originalBytesByCard[it] ?: 0L }
+        }
+
+    CardGridPickerDialog(
+        title = stringResource(R.string.clear_originals_title),
+        confirmText = if (filteredCards.isEmpty()) null else stringResource(R.string.clear_originals_button),
+        dismissText = stringResource(if (filteredCards.isEmpty()) R.string.ok else R.string.cancel),
+        destructiveConfirm = true,
+        showSettingsOption = false,
+        includeSettings = false,
+        onIncludeSettingsChange = {},
+        allCards = filteredCards,
+        selectedCardIds = selected,
+        onSelectedCardIdsChange = { selected = it },
+        coversByCard = coversByCard,
+        photoFiles = container.wallet.photos,
+        busy = busy,
+        canConfirm = selected.isNotEmpty(),
+        emptyMessage = if (filteredCards.isEmpty()) stringResource(R.string.clear_originals_empty_message) else null,
+        headerTitle = stringResource(R.string.clear_originals_size_label),
+        headerBadgeText = { _, _ ->
+            "${BitmapIo.formatSize(selectedBytes)} / ${BitmapIo.formatSize(totalBytes)}"
+        },
+        leafBadgeText = { card ->
+            originalBytesByCard[card.id]?.let(BitmapIo::formatSize)
+        },
+        folderBadgeText = { children, selectedIds ->
+            val folderTotal = children.sumOf { originalBytesByCard[it.id] ?: 0L }
+            val folderSelected = children.filter { it.id in selectedIds }.sumOf { originalBytesByCard[it.id] ?: 0L }
+            val full =
+                if (folderSelected in 1L until folderTotal) {
+                    "${BitmapIo.formatSize(folderSelected)} / ${BitmapIo.formatSize(folderTotal)}"
+                } else {
+                    BitmapIo.formatSize(folderTotal)
+                }
+            full to BitmapIo.formatSize(folderTotal)
+        },
+        onDismiss = onDismiss,
+        onConfirm = {
+            val ids = selected
+            val bytesToFree = selectedBytes
+            busy = true
+            scope.launch {
+                container.wallet.clearOriginals(ids)
+                busy = false
+                onCleared(bytesToFree)
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CardGridPickerDialog(
     title: String,
-    confirmText: String,
+    confirmText: String?,
+    dismissText: String? = null,
+    destructiveConfirm: Boolean = false,
     showSettingsOption: Boolean,
     includeSettings: Boolean,
     onIncludeSettingsChange: (Boolean) -> Unit,
@@ -267,6 +352,11 @@ private fun BackupPickerDialog(
     busy: Boolean,
     canConfirm: Boolean,
     errorMessage: String? = null,
+    emptyMessage: String? = null,
+    headerTitle: String = stringResource(R.string.backup_section_cards),
+    headerBadgeText: ((selectedCount: Int, totalCount: Int) -> String)? = null,
+    leafBadgeText: ((Card) -> String?)? = null,
+    folderBadgeText: ((children: List<Card>, selectedIds: Set<Long>) -> Pair<String, String>)? = null,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
@@ -318,16 +408,19 @@ private fun BackupPickerDialog(
         onDismiss = onDismiss,
         title = openFolder?.let { it.name.ifBlank { stringResource(R.string.folder_default_name) } } ?: title,
         confirm =
-            DialogButton(
-                text = confirmText,
-                busy = busy,
-                enabled = canConfirm && !busy,
-                autoDismiss = false,
-                onClick = onConfirm,
-            ),
+            confirmText?.let {
+                DialogButton(
+                    text = it,
+                    destructive = destructiveConfirm,
+                    busy = busy,
+                    enabled = canConfirm && !busy,
+                    autoDismiss = false,
+                    onClick = onConfirm,
+                )
+            },
         dismiss =
             DialogButton(
-                text = stringResource(R.string.cancel),
+                text = dismissText ?: stringResource(R.string.cancel),
                 enabled = !busy,
             ),
         dismissible = !busy,
@@ -374,6 +467,13 @@ private fun BackupPickerDialog(
                     text = errorMessage,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.error,
+                )
+            }
+            if (emptyMessage != null && !showSettingsOption && !hasCardsSection) {
+                Text(
+                    text = emptyMessage,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
@@ -437,15 +537,17 @@ private fun BackupPickerDialog(
                             item(key = "cards-header", span = { GridItemSpan(maxLineSpan) }) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(top = if (showSettingsOption) 2.dp else 0.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
+                                    FlowRow(
+                                        modifier = Modifier.weight(1f),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        itemVerticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text(
-                                            text = stringResource(R.string.backup_section_cards),
+                                            text = headerTitle,
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.onSurface,
@@ -455,7 +557,9 @@ private fun BackupPickerDialog(
                                             color = MaterialTheme.colorScheme.secondaryContainer,
                                         ) {
                                             Text(
-                                                text = "$scopeSelectedCount / $scopeTotalCount",
+                                                text =
+                                                    headerBadgeText?.invoke(scopeSelectedCount, scopeTotalCount)
+                                                        ?: "$scopeSelectedCount / $scopeTotalCount",
                                                 style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = FontWeight.Bold,
                                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -503,23 +607,28 @@ private fun BackupPickerDialog(
                                     val folderSelected = totalChildren > 0 && selectedChildren == totalChildren
                                     val folderPartial = selectedChildren in 1 until totalChildren
                                     val meta = folderMeta[card.id]
+                                    val customCounts = folderBadgeText?.invoke(children, selectedCardIds)
+                                    val countText =
+                                        customCounts?.first
+                                            ?: if (folderPartial) {
+                                                "$selectedChildren / $totalChildren"
+                                            } else {
+                                                pluralStringResource(R.plurals.card_count, totalChildren, totalChildren)
+                                            }
+                                    val compactCountText =
+                                        customCounts?.second
+                                            ?: if (folderPartial) {
+                                                "$selectedChildren/$totalChildren"
+                                            } else {
+                                                totalChildren.toString()
+                                            }
                                     CardTile(
                                         card = card,
                                         cover = null,
                                         folderCards = meta?.second.orEmpty(),
                                         photoFiles = photoFiles,
-                                        countText =
-                                            if (folderPartial) {
-                                                "$selectedChildren / $totalChildren"
-                                            } else {
-                                                pluralStringResource(R.plurals.card_count, totalChildren, totalChildren)
-                                            },
-                                        compactCountText =
-                                            if (folderPartial) {
-                                                "$selectedChildren/$totalChildren"
-                                            } else {
-                                                totalChildren.toString()
-                                            },
+                                        countText = countText,
+                                        compactCountText = compactCountText,
                                         namesMode = CardNamesMode.ALL,
                                         selectionMode = true,
                                         selected = folderSelected,
@@ -543,11 +652,14 @@ private fun BackupPickerDialog(
                                     )
                                 } else {
                                     val isSelected = card.id in selectedCardIds
+                                    val badge = leafBadgeText?.invoke(card)
                                     CardTile(
                                         card = card,
                                         cover = coversByCard[card.id],
                                         folderCards = emptyList(),
                                         photoFiles = photoFiles,
+                                        countText = badge,
+                                        compactCountText = badge,
                                         namesMode = CardNamesMode.ALL,
                                         selectionMode = true,
                                         selected = isSelected,

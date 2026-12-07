@@ -197,7 +197,7 @@ object Backup {
                 zip.writeEntry(WALLET, json.encodeToString(WalletExport.serializer(), export))
                 export.photos.forEach { p ->
                     zip.writeFileIfPresent(photoFiles.file(p.file), PHOTOS_DIR + "${p.id}.jpg")
-                    zip.writeFileIfPresent(photoFiles.file(p.original), ORIGINALS_DIR + "${p.id}.jpg")
+                    p.original?.let { zip.writeFileIfPresent(photoFiles.file(it), ORIGINALS_DIR + "${p.id}.jpg") }
                 }
             }
         }
@@ -284,9 +284,14 @@ object Backup {
         withContext(Dispatchers.IO) {
             payload.photos.map { p ->
                 val baked = photoFiles.newName()
-                val original = photoFiles.newName()
                 payload.files[PHOTOS_DIR + "${p.id}.jpg"]?.copyTo(photoFiles.file(baked), overwrite = true)
-                payload.files[ORIGINALS_DIR + "${p.id}.jpg"]?.copyTo(photoFiles.file(original), overwrite = true)
+                val originalEntry = payload.files[ORIGINALS_DIR + "${p.id}.jpg"]
+                val original =
+                    if (originalEntry != null) {
+                        photoFiles.newName().also { originalEntry.copyTo(photoFiles.file(it), overwrite = true) }
+                    } else {
+                        null
+                    }
                 p.copy(file = baked, original = original)
             }
         }

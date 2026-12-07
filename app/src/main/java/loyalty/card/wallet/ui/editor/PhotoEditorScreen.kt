@@ -2,6 +2,8 @@ package loyalty.card.wallet.ui.editor
 
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -48,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -59,6 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -89,6 +96,7 @@ import loyalty.card.wallet.ui.components.TooltipIconButton
 import loyalty.card.wallet.ui.home.CardShape
 import loyalty.card.wallet.ui.home.barcodeFormatName
 import loyalty.card.wallet.ui.icons.arrow_back
+import loyalty.card.wallet.ui.icons.arrow_drop_down
 import loyalty.card.wallet.ui.icons.blur_on
 import loyalty.card.wallet.ui.icons.filter_center_focus
 import loyalty.card.wallet.ui.icons.image
@@ -109,10 +117,19 @@ private data class ScanCacheKey(
     val quad: List<Float>,
 )
 
+private data class LoadedEditorPhoto(
+    val bitmap: Bitmap,
+    val edit: PhotoEdit,
+    val detectedQuad: FloatArray?,
+    val photoId: Long?,
+    val existingOriginalName: String?,
+    val existingOriginalBytes: Long,
+)
+
 /**
  * Non-scrolling photo editor: full-height perspective framing and rotation on
  * the main tab, live card preview and background styling on the second tab, and
- * quality + barcode selection in a save dialog.
+ * preview + barcode selection + collapsible save options in a save dialog.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -124,6 +141,7 @@ fun PhotoEditorScreen(
     onCardCreated: (Long) -> Unit,
 ) {
     val context = LocalContext.current
+    val settings by container.settingsState.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
@@ -135,6 +153,8 @@ fun PhotoEditorScreen(
     var source by remember { mutableStateOf<Bitmap?>(null) }
     var state by remember { mutableStateOf<EditorState?>(null) }
     var photoId by remember { mutableStateOf<Long?>(null) }
+    var existingOriginalName by remember { mutableStateOf<String?>(null) }
+    var existingOriginalBytes by remember { mutableLongStateOf(0L) }
     var initialEdit by remember { mutableStateOf(PhotoEdit()) }
     var detectedQuad by remember { mutableStateOf<FloatArray?>(null) }
     var rotationTurns by remember { mutableIntStateOf(0) }
@@ -148,12 +168,12 @@ fun PhotoEditorScreen(
     var rootPosition by remember { mutableStateOf(Offset.Zero) }
     var cachedScanKey by remember { mutableStateOf<ScanCacheKey?>(null) }
     var cachedScanned by remember { mutableStateOf<List<ScannedCode>>(emptyList()) }
+    var keepOriginal by remember(settings.keepPhotoOriginals) { mutableStateOf(settings.keepPhotoOriginals) }
 
     LaunchedEffect(Unit) {
         val src = container.pendingEditorSource
         container.pendingEditorSource = null
-        var detected: FloatArray? = null
-        val loaded: Pair<Bitmap, PhotoEdit>? =
+        val loaded: LoadedEditorPhoto? =
             withContext(Dispatchers.IO) {
                 when (src) {
                     is EditorSource.NewPhoto -> {
@@ -165,20 +185,39 @@ fun PhotoEditorScreen(
                                 src.file.delete()
                             }
                         decoded?.let { bmp ->
-                            detected = withContext(Dispatchers.Default) { runCatching { CardDetector.detect(bmp) }.getOrNull() }
-                            bmp to PhotoEdit(quad = detected?.toList().orEmpty())
+                            val detected = withContext(Dispatchers.Default) { runCatching { CardDetector.detect(bmp) }.getOrNull() }
+                            LoadedEditorPhoto(
+                                bitmap = bmp,
+                                edit = PhotoEdit(quad = detected?.toList().orEmpty()),
+                                detectedQuad = detected,
+                                photoId = null,
+                                existingOriginalName = null,
+                                existingOriginalBytes = 0L,
+                            )
                         }
                     }
                     is EditorSource.EditPhoto -> {
                         val data = container.wallet.awaitLoaded()
                         val photo = data.photos.firstOrNull { it.id == src.photoId }
-                        photoId = photo?.id
                         photo?.let { p ->
-                            BitmapIo
-                                .decodeScaled(
-                                    container.wallet.photos.file(p.original),
-                                    CardComposer.ORIGINAL_MAX_EDGE,
-                                )?.let { it to p.edit }
+                            val origFile =
+                                p.original
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?.let { container.wallet.photos.file(it) }
+                                    ?.takeIf { it.exists() }
+                            val fileToDecode = origFile ?: container.wallet.photos.file(p.file)
+                            // When no original exists, p.file already has the previous edit baked in.
+                            val editToUse = if (origFile != null) p.edit else PhotoEdit()
+                            BitmapIo.decodeScaled(fileToDecode, CardComposer.ORIGINAL_MAX_EDGE)?.let { bmp ->
+                                LoadedEditorPhoto(
+                                    bitmap = bmp,
+                                    edit = editToUse,
+                                    detectedQuad = null,
+                                    photoId = p.id,
+                                    existingOriginalName = if (origFile != null) p.original else null,
+                                    existingOriginalBytes = origFile?.length() ?: 0L,
+                                )
+                            }
                         }
                     }
                     null -> {
@@ -189,11 +228,14 @@ fun PhotoEditorScreen(
         if (loaded == null) {
             loadFailed = true
         } else {
-            source = loaded.first
-            detectedQuad = detected
+            source = loaded.bitmap
+            detectedQuad = loaded.detectedQuad
+            photoId = loaded.photoId
+            existingOriginalName = loaded.existingOriginalName
+            existingOriginalBytes = loaded.existingOriginalBytes
             // A stored crop was recorded against the corrected image; fold it
             // into the quad so one frame reproduces the stored look.
-            val folded = foldCropIntoQuad(loaded.second, loaded.first.width, loaded.first.height)
+            val folded = foldCropIntoQuad(loaded.edit, loaded.bitmap.width, loaded.bitmap.height)
             val editorState = EditorState(folded)
             state = editorState
             initialEdit = editorState.edit()
@@ -337,14 +379,22 @@ fun PhotoEditorScreen(
         val q = st.quality
         if (saving) return
         saving = true
+        val rotated = rotationTurns % 4 != 0
+        val redundant = CardComposer.isRedundantOriginal(s.width, s.height, e)
+        val storeOriginal = keepOriginal && !redundant
+        val reusedOriginal = existingOriginalName?.takeIf { storeOriginal && !rotated }
+        val storedEdit = if (storeOriginal) e else PhotoEdit()
         // Starts and resumes on Main for state updates and navigation; heavy work stays on IO.
         container.applicationScope.launch(Dispatchers.Main.immediate) {
             val (ok, createdId) =
                 withContext(Dispatchers.IO) {
                     var createdCardId: Long? = null
                     val files = container.wallet.photos
-                    val names = files.newName() to files.newName()
-                    var wroteFiles = false
+                    val bakedName = files.newName()
+                    val newOriginalName = if (storeOriginal && reusedOriginal == null) files.newName() else null
+                    val finalOriginalName = reusedOriginal ?: newOriginalName
+                    var wroteBaked = false
+                    var wroteNewOriginal = false
                     val result =
                         runCatching {
                             val corrected = CardComposer.correct(s, e, CardComposer.OUTPUT_WIDTH)
@@ -359,13 +409,17 @@ fun PhotoEditorScreen(
                                 } finally {
                                     if (corrected !== s) corrected.recycle()
                                 }
-                            wroteFiles = true
                             try {
-                                BitmapIo.writeJpeg(baked, q, files.file(names.first))
+                                BitmapIo.writeJpeg(baked, q, files.file(bakedName))
+                                wroteBaked = true
                             } finally {
                                 if (baked !== s) baked.recycle()
                             }
-                            BitmapIo.writeJpeg(s, q, files.file(names.second))
+                            if (newOriginalName != null) {
+                                // Fixed quality avoids generation loss when the card quality slider is lowered.
+                                BitmapIo.writeJpeg(s, CardComposer.ORIGINAL_QUALITY, files.file(newOriginalName))
+                                wroteNewOriginal = true
+                            }
                             val target =
                                 if (cardId < 0) {
                                     container.wallet.addCard("", DEFAULT_CARD_COLOR, folderId).also { createdCardId = it }
@@ -375,19 +429,17 @@ fun PhotoEditorScreen(
                             container.wallet.savePhoto(
                                 target,
                                 photoId,
-                                names.first,
-                                names.second,
-                                e,
+                                bakedName,
+                                finalOriginalName,
+                                storedEdit,
                                 selectedCodes.map { it.content to it.format.name },
                             )
                             true
                         }
                     if (result.isFailure) {
-                        // Nothing half-made may remain: a card without its photo is useless.
-                        if (wroteFiles) {
-                            files.delete(names.first)
-                            files.delete(names.second)
-                        }
+                        // Nothing half-made may remain; existingOriginalName is untouched on disk.
+                        if (wroteBaked) files.delete(bakedName)
+                        if (wroteNewOriginal && newOriginalName != null) files.delete(newOriginalName)
                         createdCardId?.let { container.wallet.deleteCard(it) }
                         false to null
                     } else {
@@ -546,6 +598,13 @@ fun PhotoEditorScreen(
         SavePhotoDialog(
             source = scanKey.source,
             edit = st.edit(),
+            rotated = rotationTurns % 4 != 0,
+            existingOriginalBytes = existingOriginalBytes,
+            keepOriginal = keepOriginal,
+            onKeepOriginalChange = { on ->
+                keepOriginal = on
+                container.applicationScope.launch { container.settings.setKeepPhotoOriginals(on) }
+            },
             scanned = if (scanning) emptyList() else cachedScanned,
             scanning = scanning,
             quality = st.quality,
@@ -648,6 +707,10 @@ private fun BackgroundTabContent(
 private fun SavePhotoDialog(
     source: Bitmap,
     edit: PhotoEdit,
+    rotated: Boolean,
+    existingOriginalBytes: Long,
+    keepOriginal: Boolean,
+    onKeepOriginalChange: (Boolean) -> Unit,
     scanned: List<ScannedCode>,
     scanning: Boolean,
     quality: Int,
@@ -657,8 +720,10 @@ private fun SavePhotoDialog(
     onConfirm: (List<ScannedCode>) -> Unit,
 ) {
     var selection by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    var optionsExpanded by remember { mutableStateOf(false) }
+    val compactHeight = LocalConfiguration.current.screenHeightDp < 520
 
-    // Render once per (source, edit) so dragging the quality slider only runs JPEG sizing.
+    // Render once per (source, edit) so both the preview and quality sizing stay instant.
     val previewBitmap by produceState<Bitmap?>(initialValue = null, source, edit) {
         value =
             withContext(Dispatchers.Default) {
@@ -667,8 +732,9 @@ private fun SavePhotoDialog(
                 }.getOrNull()
             }
     }
+    val previewImage = remember(previewBitmap) { previewBitmap?.asImageBitmap() }
 
-    val estimatedSize by produceState(0L, previewBitmap, quality) {
+    val estimatedBakedSize by produceState(0L, previewBitmap, quality) {
         val bmp = previewBitmap ?: return@produceState
         if (value != 0L) delay(80)
         value =
@@ -677,10 +743,38 @@ private fun SavePhotoDialog(
             }
     }
 
+    val isRedundantOriginal =
+        remember(source, edit) {
+            CardComposer.isRedundantOriginal(source.width, source.height, edit)
+        }
+    val needsNewOriginalMeasurement = !isRedundantOriginal && (existingOriginalBytes <= 0L || rotated)
+    val measuredOriginalSize by produceState(0L, source, needsNewOriginalMeasurement) {
+        if (!needsNewOriginalMeasurement) {
+            value = 0L
+            return@produceState
+        }
+        value =
+            withContext(Dispatchers.Default) {
+                runCatching { BitmapIo.jpegSize(source, CardComposer.ORIGINAL_QUALITY) }.getOrDefault(0L)
+            }
+    }
+    val estimatedOriginalSize =
+        when {
+            !keepOriginal || isRedundantOriginal -> 0L
+            existingOriginalBytes > 0L && !rotated -> existingOriginalBytes
+            else -> measuredOriginalSize
+        }
+    val totalEstimatedSize = estimatedBakedSize + estimatedOriginalSize
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (optionsExpanded) 180f else 0f,
+        label = "saveOptionsChevron",
+    )
+
     AppDialog(
         onDismiss = onDismiss,
         title = stringResource(R.string.editor_save_title),
         dismissible = !saving,
+        maxWidth = if (compactHeight) 640.dp else 560.dp,
         confirm =
             DialogButton(
                 text = stringResource(if (saving) R.string.editor_saving else R.string.editor_save),
@@ -691,26 +785,214 @@ private fun SavePhotoDialog(
             ),
         dismiss = DialogButton(text = stringResource(R.string.cancel), enabled = !saving),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SettingSliderRow(
-                title = stringResource(R.string.editor_quality),
-                value = quality,
-                range = 40f..100f,
-                valueLabel = { "$it%" },
-                icon = image,
-                onValueChange = onQualityChange,
+        Column(
+            modifier = Modifier.padding(top = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (compactHeight) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SavePreviewCard(
+                        preview = previewImage,
+                        modifier = Modifier.width(164.dp).aspectRatio(CARD_RATIO),
+                    )
+                    FoundCodesSection(
+                        scanned = scanned,
+                        scanning = scanning,
+                        selection = selection,
+                        saving = saving,
+                        listMaxHeight = 104.dp,
+                        onToggleCode = { key, on -> selection = selection + (key to on) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            } else {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    SavePreviewCard(
+                        preview = previewImage,
+                        modifier = Modifier.fillMaxWidth(0.75f).widthIn(max = 260.dp).aspectRatio(CARD_RATIO),
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                FoundCodesSection(
+                    scanned = scanned,
+                    scanning = scanning,
+                    selection = selection,
+                    saving = saving,
+                    listMaxHeight = 148.dp,
+                    onToggleCode = { key, on -> selection = selection + (key to on) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column {
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { optionsExpanded = !optionsExpanded }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = image,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.editor_save_options),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(100.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                        ) {
+                            Text(
+                                text =
+                                    if (totalEstimatedSize > 0L) {
+                                        "$quality% · ${BitmapIo.formatSize(totalEstimatedSize)}"
+                                    } else {
+                                        "$quality%"
+                                    },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                            )
+                        }
+                        Icon(
+                            imageVector = arrow_drop_down,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = chevronRotation },
+                        )
+                    }
+
+                    AnimatedVisibility(visible = optionsExpanded) {
+                        Column {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                            )
+                            SettingSliderRow(
+                                title = stringResource(R.string.editor_quality),
+                                value = quality,
+                                range = 40f..100f,
+                                valueLabel = { "$it%" },
+                                onValueChange = onQualityChange,
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                            )
+                            Row(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clickable(enabled = !saving) { onKeepOriginalChange(!keepOriginal) }
+                                        .padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(
+                                    checked = keepOriginal,
+                                    enabled = !saving,
+                                    onCheckedChange = onKeepOriginalChange,
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stringResource(R.string.editor_keep_original),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.editor_keep_original_desc),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SavePreviewCard(
+    preview: ImageBitmap?,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = CardShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = 2.dp,
+        modifier = modifier,
+    ) {
+        preview?.let {
+            Image(
+                bitmap = it,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().clip(CardShape),
             )
-            Text(
-                text = stringResource(R.string.editor_estimated_size, BitmapIo.formatSize(estimatedSize)),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 12.dp),
-            )
-            HorizontalDivider(
-                modifier = Modifier.padding(vertical = 4.dp),
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-            )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        }
+    }
+}
+
+@Composable
+private fun FoundCodesSection(
+    scanned: List<ScannedCode>,
+    scanning: Boolean,
+    selection: Map<String, Boolean>,
+    saving: Boolean,
+    listMaxHeight: androidx.compose.ui.unit.Dp,
+    onToggleCode: (String, Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (!scanning && scanned.isEmpty()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    filter_center_focus,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = stringResource(R.string.editor_no_codes),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Icon(
                     filter_center_focus,
                     contentDescription = null,
@@ -722,22 +1004,17 @@ private fun SavePhotoDialog(
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 if (scanning) {
                     Spacer(Modifier.width(4.dp))
                     LinearProgressIndicator(modifier = Modifier.width(48.dp).height(3.dp))
                 }
             }
-            if (!scanning && scanned.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.editor_no_codes),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
             if (scanned.isNotEmpty()) {
                 Column(
-                    modifier = Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState()),
+                    modifier = Modifier.heightIn(max = listMaxHeight).verticalScroll(rememberScrollState()),
                 ) {
                     scanned.forEach { code ->
                         val key = code.key
@@ -746,14 +1023,14 @@ private fun SavePhotoDialog(
                                 Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .clickable(enabled = !saving) { selection = selection + (key to !(selection[key] ?: true)) }
+                                    .clickable(enabled = !saving) { onToggleCode(key, !(selection[key] ?: true)) }
                                     .padding(horizontal = 4.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Checkbox(
                                 checked = selection[key] ?: true,
                                 enabled = !saving,
-                                onCheckedChange = { on -> selection = selection + (key to on) },
+                                onCheckedChange = { on -> onToggleCode(key, on) },
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(

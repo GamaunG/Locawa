@@ -545,7 +545,7 @@ class WalletStore(
         cardId: Long,
         photoId: Long?,
         file: String,
-        original: String,
+        original: String?,
         edit: PhotoEdit,
         scannedCodes: List<Pair<String, String>>,
     ): Long {
@@ -607,6 +607,23 @@ class WalletStore(
                 codes = d.codes.filter { it.photoId != id },
             )
         }
+
+    /** Drops saved originals for all photos of [cardIds]; unreferenced files are swept automatically. */
+    suspend fun clearOriginals(cardIds: Set<Long>) {
+        if (cardIds.isEmpty()) return
+        updateAndClean { d ->
+            d.copy(
+                photos =
+                    d.photos.map { p ->
+                        if (p.cardId in cardIds && p.original != null) {
+                            p.copy(original = null)
+                        } else {
+                            p
+                        }
+                    },
+            )
+        }
+    }
 
     suspend fun reorderPhotos(
         cardId: Long,
