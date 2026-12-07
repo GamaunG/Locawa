@@ -39,13 +39,15 @@ private const val SOURCE_URL = "https://github.com/GamaunG/Locawa"
 
 private val LICENSES =
     listOf(
-        "AndroidX (Compose, Activity, Lifecycle, Navigation, DataStore) — Apache 2.0",
+        "AndroidX (Compose, Core, Activity, Lifecycle, Navigation, DataStore, ExifInterface, SplashScreen, NavigationEvent) — Apache 2.0",
         "Kotlin, Coroutines and Serialization — Apache 2.0",
         "MaterialKolor — MIT",
         "Material Color Utilities — Apache 2.0",
         "ZXing-C++ — Apache 2.0",
         "ZXing — Apache 2.0",
         "Coil — Apache 2.0",
+        "Okio — Apache 2.0",
+        "Protocol Buffers — BSD-3-Clause",
         "Material Symbols — Apache 2.0",
     )
 
@@ -100,13 +102,6 @@ fun AboutScreen(
                         )
                     }
                 }
-            }
-            SectionCard {
-                Text(
-                    stringResource(R.string.about_description),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 Spacer(Modifier.height(4.dp))
                 Surface(
                     shape = RoundedCornerShape(10.dp),

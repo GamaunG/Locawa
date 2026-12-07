@@ -34,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import loyalty.card.wallet.AppContainer
+import loyalty.card.wallet.BuildConfig
 import loyalty.card.wallet.R
 import loyalty.card.wallet.data.Backup
 import loyalty.card.wallet.data.CardNamesMode
@@ -308,8 +309,8 @@ fun SettingsScreen(
             SectionHeader(title = stringResource(R.string.settings_about), icon = info)
             GroupedCard {
                 SettingActionRow(
-                    title = stringResource(R.string.about_title),
-                    desc = "${container.versionName} · ${stringResource(R.string.about_source)}",
+                    title = stringResource(R.string.app_name),
+                    desc = stringResource(R.string.settings_about_version, container.versionName, BuildConfig.GIT_COMMIT_HASH),
                     icon = info,
                     onClick = onOpenAbout,
                 )

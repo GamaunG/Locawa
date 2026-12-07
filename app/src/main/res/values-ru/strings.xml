@@ -171,6 +171,7 @@
     <string name="settings_import">Импорт</string>
     <string name="settings_import_desc">Восстановить из zip-архива</string>
     <string name="settings_about">О приложении</string>
+    <string name="settings_about_version">Версия %1$s (%2$s)</string>
     <string name="backup_export_title">Экспорт</string>
     <string name="backup_import_title">Импорт</string>
     <string name="backup_section_settings">Настройки</string>
@@ -198,7 +199,6 @@
     <string name="about_title">О приложении</string>
     <string name="about_version">Версия %1$s (%2$d)</string>
     <string name="about_commit">Коммит %s</string>
-    <string name="about_description">Карты лояльности хранятся только на вашем устройстве.</string>
     <string name="about_source">Исходный код</string>
     <string name="about_licenses">Лицензии открытого ПО</string>
 </resources>
