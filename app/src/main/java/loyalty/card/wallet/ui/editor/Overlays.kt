@@ -181,7 +181,6 @@ fun EditorCanvas(
         val maxH = constraints.maxHeight.toFloat()
         val padPx = with(density) { CanvasPadding.toPx() }
         val edgeZonePx = with(density) { EdgePanZone.toPx() }
-        val snapPx = with(density) { 14.dp.toPx() }
         val view = Rect(animLeft.value, animTop.value, animRight.value, animBottom.value)
         val geom = computeGeometry(view, image, maxW, maxH, padPx)
         val fullImageDrawSize = Size(geom.drawSize.width / geom.evW, geom.drawSize.height / geom.evH)
@@ -231,8 +230,7 @@ fun EditorCanvas(
                                 0f,
                                 1f,
                             )
-                        val snapDist = snapPx / nextGeom.drawSize.width * nextGeom.evW
-                        if (idx < 4) state.moveCorner(idx, nx, ny, snapDist) else state.moveEdge(idx - 4, nx, ny)
+                        if (idx < 4) state.moveCorner(idx, nx, ny) else state.moveEdge(idx - 4, nx, ny)
                         val fullSize = Size(nextGeom.drawSize.width / nextGeom.evW, nextGeom.drawSize.height / nextGeom.evH)
                         onCornerDrag(CornerDrag(idx, finger, fullSize))
                     }
@@ -258,18 +256,6 @@ fun EditorCanvas(
             )
         }
 
-        val selection = remember { Path() }
-        selection.reset()
-        val p0 = corner(0)
-        val p1 = corner(1)
-        val p2 = corner(2)
-        val p3 = corner(3)
-        selection.moveTo(p0.x, p0.y)
-        selection.lineTo(p1.x, p1.y)
-        selection.lineTo(p2.x, p2.y)
-        selection.lineTo(p3.x, p3.y)
-        selection.close()
-
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawImage(
                 image = image,
@@ -278,6 +264,21 @@ fun EditorCanvas(
                 dstOffset = IntOffset(geom.origin.x.roundToInt(), geom.origin.y.roundToInt()),
                 dstSize = IntSize(geom.drawSize.width.roundToInt(), geom.drawSize.height.roundToInt()),
             )
+            // Build the selection path inside Canvas reading state.quad directly so
+            // Compose always invalidates the frame and shaded overlay during drag.
+            val q = state.quad
+            val p0 = toCanvas(q[0], q[1])
+            val p1 = toCanvas(q[2], q[3])
+            val p2 = toCanvas(q[4], q[5])
+            val p3 = toCanvas(q[6], q[7])
+            val selection =
+                Path().apply {
+                    moveTo(p0.x, p0.y)
+                    lineTo(p1.x, p1.y)
+                    lineTo(p2.x, p2.y)
+                    lineTo(p3.x, p3.y)
+                    close()
+                }
             clipPath(selection, ClipOp.Difference) {
                 drawRect(
                     Color.Black.copy(alpha = 0.45f),
@@ -325,9 +326,8 @@ fun EditorCanvas(
                                             0f,
                                             1f,
                                         )
-                                    val snapDist = snapPx / g.drawSize.width * g.evW
                                     if (i < 4) {
-                                        state.moveCorner(i, nx, ny, snapDist)
+                                        state.moveCorner(i, nx, ny)
                                     } else {
                                         state.moveEdge(i - 4, nx, ny)
                                     }

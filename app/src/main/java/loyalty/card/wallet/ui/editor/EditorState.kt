@@ -10,7 +10,6 @@ import androidx.compose.ui.geometry.Offset
 import loyalty.card.wallet.data.Background
 import loyalty.card.wallet.data.PhotoEdit
 import loyalty.card.wallet.imaging.Perspective
-import kotlin.math.abs
 
 /**
  * Mutable editing session: the normalized perspective quad, background and
@@ -43,25 +42,23 @@ class EditorState(
         background = Background()
     }
 
-    /** Moves a perspective corner; snaps to the image corners when close. */
+    /** Replaces only the quad corners without resetting the background. */
+    fun updateQuad(targetQuad: FloatArray) {
+        quad = targetQuad.copyOf()
+    }
+
+    /** Moves a perspective corner inside [0..1] without snapping. */
     fun moveCorner(
         index: Int,
         x: Float,
         y: Float,
-        snapDistance: Float,
     ) {
         val nx = x.coerceIn(0f, 1f)
         val ny = y.coerceIn(0f, 1f)
-        val cornersX = floatArrayOf(0f, 1f, 1f, 0f)
-        val cornersY = floatArrayOf(0f, 0f, 1f, 1f)
-        val sx =
-            if (abs(nx - cornersX[index]) < snapDistance) cornersX[index] else nx
-        val sy =
-            if (abs(ny - cornersY[index]) < snapDistance) cornersY[index] else ny
         quad =
             quad.copyOf().also {
-                it[index * 2] = sx
-                it[index * 2 + 1] = sy
+                it[index * 2] = nx
+                it[index * 2 + 1] = ny
             }
     }
 

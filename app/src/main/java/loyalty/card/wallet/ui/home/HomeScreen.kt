@@ -303,7 +303,10 @@ fun HomeScreen(
         if (displayedIds != lastGridOrder) {
             // Keep the viewport anchored by index during drag/drop so moving the first
             // visible item does not make LazyVerticalGrid jump the scroll after its key.
-            if (!moveMode && settings.displayMode == DisplayMode.GRID && (dd.isActive || pendingOrder != null || pendingHiddenIds.isNotEmpty())) {
+            if (!moveMode &&
+                settings.displayMode == DisplayMode.GRID &&
+                (dd.isActive || pendingOrder != null || pendingHiddenIds.isNotEmpty())
+            ) {
                 val maxIdx = (displayedIds.size - 1).coerceAtLeast(0)
                 gridState.requestScrollToItem(
                     gridState.firstVisibleItemIndex.coerceAtMost(maxIdx),

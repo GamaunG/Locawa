@@ -39,6 +39,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -126,6 +127,7 @@ fun PhotoEditorScreen(
     val snackbar = remember { SnackbarHostState() }
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
+    val scope = rememberCoroutineScope()
 
     // ---- Source loading ----
     // Bitmaps are released by garbage collection: background renders may still
@@ -136,6 +138,7 @@ fun PhotoEditorScreen(
     var initialEdit by remember { mutableStateOf(PhotoEdit()) }
     var detectedQuad by remember { mutableStateOf<FloatArray?>(null) }
     var rotationTurns by remember { mutableIntStateOf(0) }
+    var redetecting by remember { mutableStateOf(false) }
     var loadFailed by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
@@ -225,22 +228,40 @@ fun PhotoEditorScreen(
         rotationTurns += if (clockwise) 1 else -1
     }
 
-    // Two-stage reset when auto-detect is available: first restore the detected
-    // frame (if modified), and a second press resets to the full image.
-    fun resetAll() {
+    // Two-stage reset when auto-detect is available; when nothing is left to reset,
+    // re-runs card detection on the current image.
+    fun onResetOrRescan() {
         val cur = state ?: return
-        val turns = ((rotationTurns % 4) + 4) % 4
-        if (turns != 0) {
-            val s = source ?: return
-            source = rotateBitmap(s, -turns * 90f)
-            rotationTurns = 0
-        }
-        val detected = detectedQuad
-        val atDetected = detected != null && cur.quad.contentEquals(detected) && cur.background == Background()
-        if (detected != null && !atDetected) {
-            cur.resetTo(detected)
+        val s = source ?: return
+        if (redetecting) return
+
+        if (canReset) {
+            val turns = ((rotationTurns % 4) + 4) % 4
+            if (turns != 0) {
+                source = rotateBitmap(s, -turns * 90f)
+                rotationTurns = 0
+            }
+            val detected = detectedQuad
+            val atDetected = detected != null && cur.quad.contentEquals(detected) && cur.background == Background() && turns == 0
+            if (detected != null && !atDetected) {
+                cur.resetTo(detected)
+            } else {
+                cur.reset()
+            }
         } else {
-            cur.reset()
+            val turnsAtStart = rotationTurns
+            redetecting = true
+            scope.launch {
+                val detected =
+                    withContext(Dispatchers.Default) {
+                        runCatching { CardDetector.detect(s) }.getOrNull()
+                    }
+                redetecting = false
+                if (detected != null && rotationTurns == turnsAtStart) {
+                    cur.updateQuad(detected)
+                    detectedQuad = detected
+                }
+            }
         }
     }
 
@@ -394,9 +415,9 @@ fun PhotoEditorScreen(
                 title = { Text(stringResource(R.string.editor_title), fontWeight = FontWeight.SemiBold) },
                 actions = {
                     TooltipIconButton(
-                        onClick = ::resetAll,
+                        onClick = ::onResetOrRescan,
                         tooltip = stringResource(R.string.tooltip_reset),
-                        enabled = canReset,
+                        enabled = st != null && !redetecting,
                     ) {
                         Icon(refresh, contentDescription = stringResource(R.string.tooltip_reset))
                     }
