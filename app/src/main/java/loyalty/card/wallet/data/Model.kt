@@ -56,9 +56,7 @@ data class PhotoEdit(
     /** Crop rect in the perspective-corrected image as [left, top, right, bottom]; empty = full. */
     val crop: List<Float> = emptyList(),
     val background: Background = Background(),
-) {
-    val isDefault: Boolean get() = quad.isEmpty() && crop.isEmpty() && background == Background()
-}
+)
 
 @Serializable
 data class Background(
@@ -134,9 +132,6 @@ data class WalletData(
     fun codesOf(cardId: Long): List<Code> = codes.filter { it.cardId == cardId }.sortedBy { it.sortIndex }
 
     fun photosOf(cardId: Long): List<Photo> = photos.filter { it.cardId == cardId }.sortedBy { it.sortIndex }
-
-    /** First photo in display order; the cover survives deletions of earlier photos. */
-    fun coverOf(cardId: Long): Photo? = photosOf(cardId).firstOrNull()
 
     fun photoFileNames(): Set<String> = photos.flatMap { listOfNotNull(it.file, it.original) }.toSet()
 

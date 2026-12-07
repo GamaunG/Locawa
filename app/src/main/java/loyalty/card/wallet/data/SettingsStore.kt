@@ -13,9 +13,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
 import loyalty.card.wallet.ui.theme.ThemeMode
 
 const val DEFAULT_SEED_COLOR = 0xFFE04A4FL
@@ -87,11 +84,6 @@ private val Context.prefs: DataStore<Preferences> by preferencesDataStore("setti
 class SettingsStore(
     private val context: Context,
 ) {
-    private val json =
-        Json {
-            ignoreUnknownKeys = true
-            encodeDefaults = true
-        }
     private val keys =
         object {
             val themeMode = stringPreferencesKey("themeMode")
@@ -175,30 +167,6 @@ class SettingsStore(
     suspend fun setCardNamesMode(v: CardNamesMode) = context.prefs.edit { it[keys.cardNamesMode] = v.name }
 
     suspend fun setKeepPhotoOriginals(v: Boolean) = context.prefs.edit { it[keys.keepPhotoOriginals] = v }
-
-    fun toJson(s: AppSettings): JsonObject =
-        json
-            .encodeToJsonElement(
-                SettingsJson.serializer(),
-                SettingsJson(
-                    s.themeMode,
-                    s.useSystemColors,
-                    s.seedColor,
-                    s.paletteStyle,
-                    s.specVersion,
-                    s.brightnessEnabled,
-                    s.brightnessLevel,
-                    s.shortcutTarget,
-                    s.gridColumnsPortrait,
-                    s.gridColumnsLandscape,
-                    s.displayMode,
-                    s.cardNamesMode,
-                    s.keepPhotoOriginals,
-                ),
-            ).jsonObject
-
-    /** Replaces every setting with the archive contents. Throws on malformed input. */
-    suspend fun applyJson(obj: JsonObject) = applyValues(json.decodeFromJsonElement(SettingsJson.serializer(), obj))
 
     suspend fun applyValues(s: SettingsJson) {
         context.prefs.edit {

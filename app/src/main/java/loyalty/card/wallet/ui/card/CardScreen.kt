@@ -785,7 +785,9 @@ fun CardScreen(
         dismissText = stringResource(R.string.cancel),
         onConfirm = {
             confirmDeleteCard = false
-            scope.launch {
+            // Runs in the application scope so the write is not cancelled by the
+            // screen leaving right after the confirmation.
+            container.applicationScope.launch(Dispatchers.Main.immediate) {
                 container.wallet.deleteCard(cardId)
                 closeOnce()
             }

@@ -7,7 +7,6 @@
     <string name="save">Save</string>
     <string name="delete">Delete</string>
     <string name="done">Done</string>
-    <string name="unnamed">Unnamed</string>
 
     <!-- Tooltips -->
     <string name="tooltip_back">Back</string>
@@ -50,8 +49,6 @@
     <string name="selection_select_range">Select range</string>
     <string name="create_folder_title">Create folder</string>
     <string name="create_folder_confirm">Create</string>
-    <string name="move_to_folder_title">Move to folder</string>
-    <string name="move_to_main_screen">Main screen</string>
     <string name="move_to_folder_prompt">Choose a folder</string>
     <string name="move_to_main_screen_action">Move to main screen</string>
     <string name="move_only_main_hint">Tap the bar above to move selected cards to the main screen</string>

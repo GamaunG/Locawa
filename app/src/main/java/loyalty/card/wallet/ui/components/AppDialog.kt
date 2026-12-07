@@ -36,7 +36,7 @@ import androidx.compose.ui.window.DialogProperties
 
 /**
  * Material 3 dialog — wider than the default [AlertDialog], pill-shaped buttons in a full-width row
- * (optional leading slot or [infoText] left, dismiss/confirm right), 28dp-corner container.
+ * (optional leading slot left, dismiss/confirm right), 28dp-corner container.
  * The middle body takes only the remaining height so action buttons are never clipped or pushed off
  * screen on small or landscape displays. When [dismissible] is false, system Back and tapping
  * outside do nothing (no [onDismiss]) — for operations that must finish.
@@ -50,7 +50,6 @@ fun AppDialog(
     dismiss: DialogButton? = null,
     message: String? = null,
     dismissible: Boolean = true,
-    // containerColor: Color = MaterialTheme.colorScheme.surface,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
     dismissOnClickOutside: Boolean = dismissible,
     onDismissRequest: () -> Unit = onDismiss,
@@ -58,7 +57,6 @@ fun AppDialog(
     horizontalMargin: Dp = 24.dp,
     scrollable: Boolean = true,
     bottomLeading: (@Composable () -> Unit)? = null,
-    infoText: String? = null,
     content: @Composable (() -> Unit)? = null,
 ) {
     val defaultColor = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -113,29 +111,18 @@ fun AppDialog(
                                 .verticalScroll(rememberScrollState()),
                     )
                 }
-                if (confirm != null || dismiss != null || bottomLeading != null || infoText != null) {
+                if (confirm != null || dismiss != null || bottomLeading != null) {
                     Spacer(Modifier.height(2.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (bottomLeading != null || infoText != null) {
+                        if (bottomLeading != null) {
                             Box(
                                 modifier = Modifier.weight(1f).padding(end = 8.dp),
                                 contentAlignment = Alignment.CenterStart,
                             ) {
-                                if (bottomLeading != null) {
-                                    bottomLeading()
-                                } else if (infoText != null) {
-                                    Text(
-                                        text = infoText,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
+                                bottomLeading()
                             }
                         } else {
                             Spacer(Modifier.weight(1f))

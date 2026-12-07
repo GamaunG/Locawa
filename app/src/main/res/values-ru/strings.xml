@@ -7,7 +7,6 @@
     <string name="save">Сохранить</string>
     <string name="delete">Удалить</string>
     <string name="done">Готово</string>
-    <string name="unnamed">Без имени</string>
 
     <!-- Tooltips -->
     <string name="tooltip_back">Назад</string>
@@ -54,8 +53,6 @@
     <string name="selection_select_range">Выделить диапазон</string>
     <string name="create_folder_title">Создать папку</string>
     <string name="create_folder_confirm">Создать</string>
-    <string name="move_to_folder_title">Перенести в папку</string>
-    <string name="move_to_main_screen">Главный экран</string>
     <string name="move_to_folder_prompt">Выберите папку</string>
     <string name="move_to_main_screen_action">Перенести на главный экран</string>
     <string name="move_only_main_hint">Нажмите на панель сверху, чтобы перенести карты на главный экран</string>

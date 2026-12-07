@@ -232,7 +232,7 @@ fun EditorCanvas(
                             )
                         if (idx < 4) state.moveCorner(idx, nx, ny) else state.moveEdge(idx - 4, nx, ny)
                         val fullSize = Size(nextGeom.drawSize.width / nextGeom.evW, nextGeom.drawSize.height / nextGeom.evH)
-                        onCornerDrag(CornerDrag(idx, finger, fullSize))
+                        currentOnCornerDrag(CornerDrag(idx, finger, fullSize))
                     }
                 }
                 delay(16)

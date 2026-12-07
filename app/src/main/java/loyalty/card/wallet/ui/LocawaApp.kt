@@ -275,11 +275,12 @@ private fun AnimatedContentScope.ScreenContainer(content: @Composable () -> Unit
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
+                    // Assigned every frame so the layer stops clipping once the
+                    // corners are square again; a conditional assignment would
+                    // leave the last non-zero shape and the clip flag in place.
                     val c = corner.value
-                    if (c > 0.dp) {
-                        shape = RoundedCornerShape(c)
-                        clip = true
-                    }
+                    shape = RoundedCornerShape(c)
+                    clip = c > 0.dp
                 },
     ) {
         content()

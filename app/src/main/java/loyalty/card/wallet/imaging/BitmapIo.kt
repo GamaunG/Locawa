@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import androidx.exifinterface.media.ExifInterface
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
@@ -80,15 +79,6 @@ object BitmapIo {
             out = scaled
         }
         return out
-    }
-
-    fun toJpeg(
-        bitmap: Bitmap,
-        quality: Int,
-    ): ByteArray {
-        val bos = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(30, 100), bos)
-        return bos.toByteArray()
     }
 
     /** Measures the JPEG byte size of [bitmap] without allocating an intermediate buffer. */
