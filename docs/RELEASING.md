@@ -61,7 +61,7 @@ sha256sum app/build/outputs/apk/release/app-release-unsigned.apk
 ```
 
 The digest must match the published one for the release. The required
-environment: JDK 21 (Temurin), the Gradle, AGP and dependency versions pinned by
+environment: JDK 17 (OpenJDK), the Gradle, AGP and dependency versions pinned by
 the wrapper and `gradle/libs.versions.toml`, and an Android SDK with
 `platforms;android-37.1` installed.
 

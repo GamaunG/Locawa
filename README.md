@@ -1,34 +1,27 @@
 # Locawa
 
-Locawa is a free, open-source wallet for loyalty cards. Keep the card photos and
-their barcodes on your device and present them at the checkout.
+Offline loyalty card wallet for Android. Store card photos and barcodes locally with zero permissions and no internet access.
 
 ## Features
 
-- Cards with any number of barcodes (QR, Data Matrix, Aztec, PDF417, EAN, UPC,
-  Code 39/93/128, ITF, Codabar) — scanned from photos or entered manually.
-- Built-in photo editor: perspective correction, crop with card-ratio snapping,
-  solid or blurred backgrounds, adjustable image quality.
-- List, grid and stack views, drag-and-drop ordering, folders.
-- Full-screen code presentation with optional brightness boost.
-- Home screen shortcuts for individual cards.
-- Material 3 with Material You, custom seed colors, palette styles and color
-  specifications; light, dark and black themes.
-- English and Russian, per-app language support.
-- Zip backup and restore with selective export of settings and cards.
+- **Private & offline** — requires no Android permissions; all data stays on your device.
+- **Smart photo editor** — automatically detects card boundaries, adjusts perspective with a magnifier, fills or blurs the background, and extracts barcodes from the photo.
+- **Manual barcodes & custom cards** — generate common 1D and 2D barcodes (QR, EAN, UPC, Code 128, etc.) and customize photo-less cards with colors and styles.
+- **Fast at checkout** — keep multiple photos and codes on one card, view codes full-screen with optional brightness boost, and pin cards to your home screen with custom-cropped icons.
+- **Flexible organization** — switch between List, Grid (pinch to adjust columns), and Stack views, reorder with drag-and-drop, and group cards into folders.
+- **Selective backups & storage control** — export and import ZIP backups picking specific cards, folders, and settings; optionally keep editable photo originals or clear them anytime to free up space.
+- **Material You** — Auto, Light, Dark, and pure Black (AMOLED) themes with dynamic wallpaper colors (Android 12+) or a custom palette.
 
-## Privacy
+## Requirements
 
-Locawa works fully offline and declares no permissions. All data stays on the
-device in the app's private storage.
+- Android 8.0 or higher (dynamic wallpaper colors require Android 12+).
 
 ## Building
 
-Requirements: JDK 21 and an Android SDK with `platforms;android-37.1` and
-`build-tools;37.0.0`.
+Requirements: JDK 17 or newer and an Android SDK with `platforms;android-37.1` and `build-tools;37.0.0`.
 
 ```
-./gradlew :app:assembleDebug
+./gradlew assemble
 ```
 
 Debug builds are signed with the public keystore committed in `app/`.
