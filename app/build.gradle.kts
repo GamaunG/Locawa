@@ -69,8 +69,8 @@ android {
         // floor of the feature set.
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 26120700
+        versionName = "1.0.0"
 
         buildConfigField("String", "GIT_COMMIT_HASH", "\"$gitCommitHash\"")
     }
